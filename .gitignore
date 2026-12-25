@@ -1,0 +1,22 @@
+# Local database (SQLite)
+data/waitlist.sqlite3
+
+# Node modules
+node_modules/
+
+# Python cache
+__pycache__/
+
+# Vercel environment variables (local only)
+.env.local
+
+# Generated artifacts
+*.sqlite3
+dist/
+build/
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#5f38e3">
+  <meta name="description" content="The DraftRoom is where creatives come to think, connect and build.">
+  <title>The DraftRoom — Creative community</title>
+  <link rel="icon" href="/assets/mark.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="page">
+    <header class="header">
+      <a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a>
+      <nav class="nav" id="nav" aria-label="Main navigation"><a href="#login">Log in</a><a class="nav-join" href="#join">Join</a></nav>
+    </header>
+    <main>
+      <section data-view="home">
+        <div class="hero">
+          <div class="intro">
+            <div class="eyebrow"><span class="dot"></span> CREATIVE COMMUNITY</div>
+            <h1>Think. Connect.<br><em>Build.</em></h1>
+            <p class="lead">The DraftRoom is where creatives come together to learn, share their work and build lasting collaborations.</p>
+            <a class="join-link" href="#join">Join the waitlist <span aria-hidden="true">↘</span></a>
+          </div>
+          <div class="art" aria-hidden="true">
+            <div class="art-grid"></div><div class="art-top"><span>THE DRAFTROOM</span><span>№ 001</span></div>
+            <div class="orbit"></div><div class="orbit orbit-two"></div>
+            <div class="card"><div class="card-image"></div><div class="card-caption"><span>Creative community</span><span>↗</span></div></div>
+            <div class="sticker">✳</div><div class="art-bottom"><span>THINK / CONNECT / BUILD</span><span>✦</span></div>
+          </div>
+        </div>
+        <section class="public-section" aria-labelledby="featured-title">
+          <div class="section-heading"><div class="eyebrow"><span class="dot"></span> CREATIVE SHOWCASE</div><h2 id="featured-title">DraftRoom recommends</h2></div>
+          <div id="public-portfolios" class="tiles"><p class="empty">Recommended creative portfolios will appear here.</p></div>
+        </section>
+        <section class="public-section" aria-labelledby="updates-title">
+          <div class="section-heading"><div class="eyebrow"><span class="dot"></span> FROM THE DRAFTROOM</div><h2 id="updates-title">Explore the community</h2></div>
+          <div id="public-content" class="tiles"></div>
+        </section>
+      </section>
+      <section class="workspace-view" data-view="join" hidden>
+        <a class="back" href="#home">← Home</a>
+        <div class="signup">
+          <div class="signup-heading"><div class="eyebrow"><span class="dot"></span> MEMBERSHIP APPLICATION</div>
+            <h2>Join the waitlist.</h2><p>Tell us about yourself and your creative journey. The team will review your application.</p></div>
+          <form id="waitlist" data-form="join">
+            <div class="fields">
+              <label>Full name<input name="name" autocomplete="name" maxlength="100" required></label>
+              <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+              <label>Creative discipline<input name="discipline" list="disciplines" maxlength="100" required>
+                <datalist id="disciplines"><option value="Design"><option value="Photography"><option value="Film &amp; video"><option value="Writing"><option value="Music &amp; audio"><option value="Art &amp; illustration"><option value="Multidisciplinary"></datalist></label>
+              <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="Include country code" required></label>
+              <label class="full">Portfolio <span class="optional">(optional)</span><input name="portfolio" type="url" maxlength="2048" placeholder="https://"></label>
+              <label class="full">Why do you want to join?<textarea name="reason" maxlength="1500" rows="4" required></textarea></label>
+              <label class="full">How can the community help your creative journey?<textarea name="journey" maxlength="1500" rows="4" required></textarea></label>
+            </div>
+            <label class="consent"><input name="commitment" type="checkbox" required><span>I agree to be committed to participating in The DraftRoom community.</span></label>
+            <label class="consent"><input name="consent" type="checkbox" required><span>I agree to share my details with The DraftRoom for waitlist updates.</span></label>
+            <button>Submit application <span aria-hidden="true">↗</span></button>
+          </form>
+        </div>
+      </section>
+      <section class="narrow workspace-view" data-view="login" hidden>
+        <a class="back" href="#home">← Home</a><h2>Log in</h2>
+        <form data-form="login"><label>Email address<input name="email" type="email" autocomplete="email" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Log in</button></form>
+        <p>New to DraftRoom? <a href="#join">Apply for membership</a></p>
+      </section>
+      <section class="narrow workspace-view" data-view="invite" hidden>
+        <h2>Create your account</h2><p>Your application has been approved. Choose a password to activate your membership.</p>
+        <form data-form="invite"><label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+          <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required></label><button>Create account</button></form>
+      </section>
+      <section class="workspace-view" data-view="member" hidden>
+        <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> MEMBER SPACE</div><h2>Member dashboard</h2></div>
+        <div class="tabs" id="member-tabs"><button data-tab="community">Community</button><button data-tab="portfolios">Creative directory</button><button data-tab="my-portfolio">My portfolio</button></div>
+        <div id="member-panel"></div>
+      </section>
+      <section class="workspace-view" data-view="admin" hidden>
+        <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> ADMINISTRATION</div><h2>DraftRoom admin</h2></div>
+        <div class="tabs" id="admin-tabs"><button data-tab="applications">Applications</button><button data-tab="moderation">Post review</button><button data-tab="recommendations">Portfolios</button><button data-tab="content">Website content</button></div>
+        <div id="admin-panel"></div>
+      </section>
+      <p id="notice" role="status" aria-live="polite"></p>
+    </main>
+    <footer><span>© The DraftRoom</span><span>Think / Connect / Build</span></footer>
+  </div>
+</body>
+</html>
