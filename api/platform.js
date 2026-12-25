@@ -208,8 +208,8 @@ export default async function handler(req, res) {
       return reply(200,{message:'Website content saved.'});
     }
     return reply(404,{message:'Page not found.'});
-  } catch {
-    console.error('DraftRoom request failed.');
+  } catch (error) {
+    console.error('DraftRoom request failed.', req?.method, req?.query?.route || 'unknown', error?.code || error?.name || 'Error', error?.message || String(error));
     return reply(503,{message:'The platform is temporarily unavailable. Please try again later.'});
   }
 }
