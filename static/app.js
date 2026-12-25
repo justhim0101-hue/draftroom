@@ -33,9 +33,10 @@ function contentCard(c) {
 async function refresh() {
   state = await api('bootstrap');
   $('#nav').innerHTML = state.user
-    ? '<a href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a href="#admin">Admin</a>' : '') +
-      '<button class="text-button" data-action="logout">Log out</button>'
+    ? '<a class="nav-dashboard" href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
+      '<button class="text-button nav-logout" data-action="logout">Log out</button>'
     : '<a href="#login">Log in</a><a class="nav-join" href="#join">Join</a>';
+  $('.header').classList.toggle('signed-in', Boolean(state.user));
   const join = $('.join-link');
   join.href = state.user ? '#member' : '#join';
   join.innerHTML = state.user ? 'My dashboard <span aria-hidden="true">↗</span>' : 'Join the waitlist <span aria-hidden="true">↘</span>';
@@ -57,6 +58,10 @@ async function route() {
   }
   if (view === 'admin' && state.user?.role !== 'admin') { location.hash = 'member'; return; }
   document.querySelectorAll('[data-view]').forEach(el => { el.hidden = el.dataset.view !== view; });
+  document.querySelectorAll('#nav a').forEach(a => {
+    if (a.hash === '#' + view) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
   window.scrollTo(0, 0);
   if (view === 'member') await loadMember();
   if (view === 'admin') await loadAdmin();
