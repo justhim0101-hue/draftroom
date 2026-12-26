@@ -17,6 +17,22 @@ Run `py server.py --port 8765` from this folder with Python 3.10 or newer. Open 
 
 Create an administrator with `py server.py --create-admin your@email.com`. The command prompts for a name and password. Local invitation emails use SMTP when `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` and, if needed, `SMTP_USER` and `SMTP_PASSWORD` are configured. Without email, the admin receives a link to share privately.
 
+## Community archive and newsletter
+
+The homepage includes the three supplied event posters and an About DraftRoom section. The Newsletter page records opt-in subscriptions. New waitlist registrations also opt in to confirmation and launch emails through the application consent checkbox.
+
+For local email delivery, configure the SMTP variables described above. On Vercel, configure `RESEND_API_KEY`, `MAIL_FROM`, and `APP_BASE_URL`. Without a mail provider, registrations and subscriptions are still recorded and the interface reports that confirmation delivery is unavailable.
+
+The admin dashboard shows registration, member and subscriber counts. The Newsletter tab lets an administrator compose and explicitly send the launch announcement in batches. Subscribers can unsubscribe using the link in their email. Sending is manual and is never triggered by deployment. Existing waitlist entries are not automatically added to the mailing list.
+
+Membership approval and invitations remain manual in this release. Automatic member activation is not implemented.
+
+Run the local newsletter tests with `py -3 -m unittest discover -s tests -v` from this folder. Tests use a temporary database and mocked email delivery.
+
+## Security
+
+Responses include a restrictive Content Security Policy, clickjacking, MIME-sniffing, referrer and permissions headers. API POST requests must be same-origin JSON, and public actions (waitlist join, newsletter subscribe/unsubscribe, login and invitation acceptance) are rate-limited in the database (`dr_rate_limits`); the hosted API also throttles login attempts by email. Login uses a constant-work password check for unknown accounts, and waitlist/newsletter responses do not reveal whether an address is already on file. Unsubscribe tokens are random, single-purpose values sent only in email links.
+
 ## Vercel deployment
 
 Import this folder as a project using the Other framework preset. The included Node function handles the platform API. Connect a Supabase Postgres database and set `DATABASE_URL` to its transaction-pooler connection string in the project environment variables. Set `APP_BASE_URL` to the public HTTPS origin. For the first administrator, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters), then log in with those details. The account is created on first login.

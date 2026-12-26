@@ -1,4 +1,5 @@
 import { database } from '../lib/database.js';
+import { mailReady, sendMail, subscribe, unsubscribeLine, sendLaunchBatch, siteUrl } from '../lib/newsletter.js';
 import { randomBytes, pbkdf2Sync, timingSafeEqual, createHash } from 'node:crypto';
 
 const hash = s => createHash('sha256').update(s).digest('hex');
@@ -22,6 +23,7 @@ function linkOK(s) {
   catch { return false; }
 }
 const categories = new Set(['homepage','learning','events','collaboration','agency']);
+let dummyHash = '';
 let schemaReady;
 async function initialize(sql) {
   if (!schemaReady) schemaReady = sql.transaction([
@@ -48,7 +50,13 @@ async function initialize(sql) {
       updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
     sql.query(`CREATE TABLE IF NOT EXISTS dr_content (
       id SERIAL PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-      link TEXT NOT NULL, published BOOLEAN NOT NULL DEFAULT FALSE, updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`)
+      link TEXT NOT NULL, published BOOLEAN NOT NULL DEFAULT FALSE, updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_subscribers (
+      email TEXT PRIMARY KEY, unsubscribe_token TEXT UNIQUE NOT NULL, source TEXT NOT NULL,
+      active BOOLEAN NOT NULL DEFAULT TRUE, subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      launch_state TEXT NOT NULL DEFAULT 'pending', launch_claimed_at TIMESTAMPTZ)`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_rate_limits (
+      bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at TIMESTAMPTZ NOT NULL)`)
   ]).catch(e => { schemaReady = undefined; throw e; });
   await schemaReady;
 }
@@ -57,6 +65,33 @@ function cookieToken(req) {
 }
 function setSession(res, token, clear = false) {
   res.setHeader('Set-Cookie', 'draftroom_session=' + token + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + (clear ? 0 : 604800));
+}
+function sameOrigin(req) {
+  if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  try { return Boolean(host) && new URL(origin).host === host; } catch { return false; }
+}
+function clientIp(req) {
+  const raw = req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown';
+  return String(Array.isArray(raw) ? raw[0] : raw).split(',')[0].trim() || 'unknown';
+}
+async function checkRate(q, key, limit, windowSeconds) {
+  const bucket = hash(key);
+  const seconds = Math.max(1, Math.floor(windowSeconds));
+  const rows = await q(`INSERT INTO dr_rate_limits (bucket,hits,reset_at)
+    VALUES ($1,1,NOW() + make_interval(secs => $2::int))
+    ON CONFLICT (bucket) DO UPDATE SET
+      hits = CASE WHEN dr_rate_limits.reset_at <= NOW() THEN 1 ELSE dr_rate_limits.hits + 1 END,
+      reset_at = CASE WHEN dr_rate_limits.reset_at <= NOW() THEN NOW() + make_interval(secs => $2::int) ELSE dr_rate_limits.reset_at END
+    RETURNING hits, CEIL(EXTRACT(EPOCH FROM (reset_at - NOW())))::int AS retry_after`, [bucket, seconds]);
+  if (Math.random() < 0.01) {
+    try { await q("DELETE FROM dr_rate_limits WHERE reset_at < NOW() - INTERVAL '1 day'"); } catch {}
+  }
+  const row = rows[0];
+  if (!row || Number(row.hits) <= limit) return 0;
+  return Math.max(1, Number(row.retry_after) || seconds);
 }
 async function inviteEmail(email, name, url) {
   if (!process.env.RESEND_API_KEY || !process.env.MAIL_FROM) return false;
@@ -70,6 +105,11 @@ async function inviteEmail(email, name, url) {
 }
 export default async function handler(req, res) {
   res.setHeader('Cache-Control','no-store');
+  res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('X-Frame-Options','DENY');
+  res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'");
   const reply = (status, data) => res.status(status).json(JSON.parse(JSON.stringify(data, (key, value) =>
     ['id','account_id','author_id'].includes(key) && typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value)));
   const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -78,6 +118,13 @@ export default async function handler(req, res) {
     const sql = database(connectionString);
     await initialize(sql);
     const q = (query, params = []) => sql.query(query, params);
+    const limited = async (name, limit, windowSeconds, key = '') => {
+      const retry = await checkRate(q, (key || clientIp(req)) + '|' + name, limit, windowSeconds);
+      if (!retry) return false;
+      res.setHeader('Retry-After', String(retry));
+      reply(429, {message:'Too many attempts. Please try again shortly.'});
+      return true;
+    };
     const token = cookieToken(req);
     const user = token ? (await q(`SELECT a.id,a.name,a.email,a.role,a.discipline FROM dr_accounts a
       JOIN dr_sessions s ON s.account_id=a.id WHERE s.token=$1 AND s.expires>NOW()`,[hash(token)]))[0] : null;
@@ -99,12 +146,21 @@ export default async function handler(req, res) {
       if (route === 'member') return reply(200,{posts:await posts(false),portfolios:await portfolios('all'),mine:await portfolios('mine',user.id)});
       if (route === 'admin' && user.role === 'admin') return reply(200,{
         applications:await q('SELECT * FROM draftroom_signups ORDER BY id DESC'),
-        posts:await posts(true),portfolios:await portfolios('all'),content:await q('SELECT * FROM dr_content ORDER BY id DESC')});
+        posts:await posts(true),portfolios:await portfolios('all'),content:await q('SELECT * FROM dr_content ORDER BY id DESC'),
+        stats:(await q(`SELECT (SELECT COUNT(*) FROM draftroom_signups) AS registrations,
+          (SELECT COUNT(*) FROM dr_accounts WHERE role='member') AS members,
+          (SELECT COUNT(*) FROM dr_subscribers WHERE active=TRUE) AS subscribers`))[0],
+        mailReady:mailReady() && Boolean(siteUrl())});
       return reply(403,{message:'Administrator access required.'});
     }
     if (req.method !== 'POST') return reply(405,{message:'Method not allowed.'});
+    if (!sameOrigin(req)) return reply(403,{message:'Request origin is not allowed.'});
+    if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type'] || '')))
+      return reply(415,{message:'Unsupported content type.'});
+    if (Number(req.headers['content-length'] || 0) > 32768) return reply(413,{message:'Request is too large.'});
     const d = req.body || {};
     if (route === 'join') {
+      if (await limited('join', 10, 600)) return;
       const name=text(d.name), email=text(d.email).toLowerCase(), discipline=text(d.discipline), phone=text(d.phone);
       const portfolio=text(d.portfolio), reason=text(d.reason), journey=text(d.journey);
       if (!name || name.length>100 || !emailOK(email) || !discipline || discipline.length>100 ||
@@ -112,23 +168,58 @@ export default async function handler(req, res) {
           phone.replace(/\D/g,'').length>15 || !linkOK(portfolio) || !reason || reason.length>1500 ||
           !journey || journey.length>1500 || ![true,'on'].includes(d.consent) || ![true,'on'].includes(d.commitment))
         return reply(400,{message:'Please complete all required fields and confirm consent.'});
-      await q(`INSERT INTO draftroom_signups (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),NOW()) ON CONFLICT(email) DO NOTHING`,
+      const added = await q(`INSERT INTO draftroom_signups (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),NOW()) ON CONFLICT(email) DO NOTHING RETURNING id`,
         [name,email,discipline,phone,portfolio,reason,journey]);
-      return reply(200,{message:'Application received. The DraftRoom team will review it.'});
+      const receipt = mailReady()
+        ? 'Application received. If this is a new application, check your email for confirmation.'
+        : 'Application received. Email confirmation is currently unavailable.';
+      if (!added.length) return reply(200,{message:receipt});
+      const token = await subscribe(q, email, 'waitlist');
+      await sendMail(email, 'Your DraftRoom waitlist registration',
+        'Your DraftRoom waitlist registration has been received. We will email you when we launch.' + (token ? unsubscribeLine(token) : ''));
+      return reply(200,{message:receipt});
+    }
+    if (route === 'newsletter/subscribe') {
+      if (await limited('newsletter-subscribe', 10, 600)) return;
+      const email = text(d.email).toLowerCase();
+      if (!emailOK(email) || ![true,'on'].includes(d.consent)) return reply(400,{message:'Enter a valid email and confirm your subscription.'});
+      const token = await subscribe(q, email, 'newsletter');
+      if (token) await sendMail(email, 'Welcome to DraftRoom updates',
+        'You are subscribed to DraftRoom newsletter and launch updates.' + unsubscribeLine(token));
+      const receipt = mailReady()
+        ? 'Thanks. If this address is new, check your email for confirmation.'
+        : 'Your subscription is recorded.';
+      return reply(200,{message:receipt});
+    }
+    if (route === 'newsletter/unsubscribe') {
+      if (await limited('newsletter-unsubscribe', 20, 600)) return;
+      const token = text(d.token);
+      if (!token) return reply(400,{message:'This unsubscribe link is invalid.'});
+      await q('UPDATE dr_subscribers SET active=FALSE WHERE unsubscribe_token=$1',[token]);
+      return reply(200,{message:'You have been unsubscribed from DraftRoom updates.'});
     }
     if (route === 'login') {
       const email=text(d.email).toLowerCase(), password=text(d.password);
+      if (await limited('login', 20, 900)) return;
+      if (email && await limited('login-email', 30, 900, email)) return;
+      if (!password || password.length > 128) return reply(400,{message:'Email or password is incorrect.'});
       if (email === text(process.env.ADMIN_EMAIL).toLowerCase() && email && process.env.ADMIN_PASSWORD?.length >= 12) {
         const found=await q('SELECT id FROM dr_accounts WHERE email=$1',[email]);
         if (!found.length) await q(`INSERT INTO dr_accounts (email,name,password,role) VALUES ($1,$2,$3,'admin')
           ON CONFLICT(email) DO NOTHING`,[email,'DraftRoom Admin',passwordHash(process.env.ADMIN_PASSWORD)]);
       }
       const account=(await q('SELECT * FROM dr_accounts WHERE email=$1',[email]))[0];
-      if (!account || !matches(password,account.password)) return reply(400,{message:'Email or password is incorrect.'});
+      if (!account) {
+        if (!dummyHash) dummyHash = passwordHash('draftroom-dummy-password');
+        matches(password, dummyHash);
+        return reply(400,{message:'Email or password is incorrect.'});
+      }
+      if (!matches(password,account.password)) return reply(400,{message:'Email or password is incorrect.'});
       await session(account.id); return reply(200,{message:'Logged in.'});
     }
     if (route === 'invite/accept') {
+      if (await limited('invite-accept', 20, 900)) return;
       const password=text(d.password), invite=hash(text(d.token));
       if (password.length<12 || password.length>128) return reply(400,{message:'Use a password between 12 and 128 characters.'});
       const row=(await q(`SELECT s.* FROM dr_invites i JOIN draftroom_signups s ON s.id=i.application_id
@@ -148,6 +239,14 @@ export default async function handler(req, res) {
     }
     if (!user) return reply(401,{message:'Please log in first.'});
     if (route.startsWith('admin/') && user.role !== 'admin') return reply(403,{message:'Administrator access required.'});
+    if (route === 'admin/launch') {
+      const subject=text(d.subject), body=text(d.body);
+      if (!subject || subject.length>150 || /[\r\n]/.test(subject) || !body || body.length>10000)
+        return reply(400,{message:'Enter a subject and launch message.'});
+      const result=await sendLaunchBatch(q, subject, body);
+      if (result.unavailable) return reply(503,{message:'Configure email delivery and APP_BASE_URL before sending.'});
+      return reply(200,result);
+    }
     if (route === 'admin/application') {
       const row=(await q('SELECT * FROM draftroom_signups WHERE id=$1',[d.id]))[0];
       if (!row || !['approved','rejected'].includes(d.status)) return reply(400,{message:'Invalid decision.'});

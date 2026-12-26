@@ -4,7 +4,15 @@ const link = (url, label) => url ? '<a href="' + esc(url) + '" target="_blank" r
 const empty = (text) => '<p class="empty">' + esc(text) + '</p>';
 let state = {user:null, content:[], portfolios:[]};
 let memberData = {}, adminData = {}, memberTab = 'community', adminTab = 'applications';
-let inviteToken = '', editContent = null, flashMessage = '';
+let inviteToken = '', unsubscribeToken = '', editContent = null, flashMessage = '';
+let joinStep = 0, joinReceipt = '', lastView = '';
+
+function setMenuOpen(open) {
+  const toggle = $('.menu-toggle');
+  $('.header').classList.toggle('menu-open', open);
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+}
 
 async function api(path, data) {
   const response = await fetch('/api/platform?route=' + encodeURIComponent(path), data === undefined ? {} : {
@@ -18,6 +26,51 @@ function notice(message, error = false) {
   const el = $('#notice');
   el.textContent = message || '';
   el.className = message ? (error ? 'notice error' : 'notice success') : '';
+}
+function setJoinStep(index, focus = true, direction = 'forward') {
+  const form = $('#waitlist');
+  const steps = [...form.querySelectorAll('.journey-step')];
+  joinStep = Math.max(0, Math.min(index, steps.length - 1));
+  form.dataset.direction = direction;
+  steps.forEach((step, i) => { step.hidden = i !== joinStep; });
+  $('#join-count').textContent = (joinStep + 1) + ' of ' + steps.length;
+  $('.journey-track').setAttribute('aria-valuenow', String(joinStep + 1));
+  $('#join-progress').style.width = ((joinStep + 1) / steps.length * 100) + '%';
+  $('[data-join-back]').hidden = joinStep === 0;
+  const next = form.querySelector('.journey-next');
+  next.innerHTML = joinStep === steps.length - 1 ? 'Submit application <span aria-hidden="true">↗</span>' : 'Continue <span aria-hidden="true">→</span>';
+  $('.journey-hint').textContent = joinStep === steps.length - 1 ? 'Review your answers before submitting' : joinStep === 4 ? 'Use Continue when you’re ready' : 'Press Enter to continue';
+  $('#journey-error').hidden = true;
+  if (focus) {
+    const step = steps[joinStep];
+    const field = step.querySelector('input:not([type="checkbox"]), textarea');
+    (field && matchMedia('(pointer:fine)').matches ? field : step.querySelector('h2')).focus({preventScroll:true});
+  }
+}
+function validateJoin(all = false) {
+  const steps = [...$('#waitlist').querySelectorAll('.journey-step')];
+  const indices = all ? steps.map((_, i) => i) : [joinStep];
+  for (const i of indices) {
+    const invalid = [...steps[i].querySelectorAll('input, textarea')].find(field => !field.checkValidity());
+    if (invalid) {
+      if (i !== joinStep) setJoinStep(i, false);
+      invalid.reportValidity();
+      return false;
+    }
+  }
+  return true;
+}
+function setupReveals() {
+  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); }
+    });
+  }, {threshold:0.08});
+  document.querySelectorAll('.public-section').forEach(section => {
+    section.classList.add('reveal-ready');
+    observer.observe(section);
+  });
 }
 function portfolioCard(p) {
   const projects = p.projects || [];
@@ -35,7 +88,7 @@ async function refresh() {
   $('#nav').innerHTML = state.user
     ? '<a class="nav-dashboard" href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
       '<button class="text-button nav-logout" data-action="logout">Log out</button>'
-    : '<a href="#login">Log in</a><a class="nav-join" href="#join">Join</a>';
+    : '<a class="nav-newsletter" href="#newsletter">Newsletter</a><a href="#login">Log in</a><a class="nav-join" href="#join">Join</a>';
   $('.header').classList.toggle('signed-in', Boolean(state.user));
   const join = $('.join-link');
   join.href = state.user ? '#member' : '#join';
@@ -47,22 +100,31 @@ async function refresh() {
       esc(c[0].toUpperCase() + c.slice(1)) + '</h3><p>Updates will appear here when available.</p></article>').join('');
 }
 async function route() {
+  setMenuOpen(false);
   notice(flashMessage);
   flashMessage = '';
   const hash = location.hash.slice(1) || 'home';
   inviteToken = hash.startsWith('invite=') ? hash.slice(7) : '';
-  let view = inviteToken ? 'invite' : hash;
-  if (!['home','join','login','invite','member','admin'].includes(view)) view = 'home';
+  unsubscribeToken = hash.startsWith('unsubscribe=') ? hash.slice(12) : '';
+  const section = ['about','past-events'].includes(hash) ? hash : '';
+  let view = inviteToken ? 'invite' : unsubscribeToken ? 'unsubscribe' : section ? 'home' : hash;
+  if (!['home','join','join-done','login','invite','member','admin','newsletter','unsubscribe'].includes(view)) view = 'home';
+  if (view === 'join-done' && !joinReceipt) { location.hash = 'join'; return; }
   if ((view === 'member' || view === 'admin') && !state.user) {
     location.hash = 'login'; return;
   }
   if (view === 'admin' && state.user?.role !== 'admin') { location.hash = 'member'; return; }
   document.querySelectorAll('[data-view]').forEach(el => { el.hidden = el.dataset.view !== view; });
+  document.body.classList.toggle('join-mode', view === 'join' || view === 'join-done');
+  if (view === 'join' && lastView !== 'join') setJoinStep(0, false);
+  if (view === 'join-done') $('#join-receipt').textContent = joinReceipt;
+  lastView = view;
   document.querySelectorAll('#nav a').forEach(a => {
     if (a.hash === '#' + view) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  window.scrollTo(0, 0);
+  if (section) document.getElementById(section)?.scrollIntoView();
+  else window.scrollTo(0, 0);
   if (view === 'member') await loadMember();
   if (view === 'admin') await loadAdmin();
 }
@@ -106,6 +168,10 @@ async function loadAdmin() {
   renderAdmin();
 }
 function renderAdmin() {
+  const stats = adminData.stats || {};
+  $('#admin-stats').innerHTML = [['registrations','Waitlist registrations'],['members','Active members'],['subscribers','Newsletter & launch subscribers']]
+    .map(([key,label]) => '<div class="stat-card"><span>' + esc(label) + '</span><strong>' +
+      Number(stats[key] || 0).toLocaleString() + '</strong></div>').join('');
   document.querySelectorAll('#admin-tabs button').forEach(b => b.classList.toggle('selected', b.dataset.tab === adminTab));
   const panel = $('#admin-panel');
   if (adminTab === 'applications') {
@@ -131,7 +197,7 @@ function renderAdmin() {
         '<button class="secondary" data-action="recommend" data-id="' + p.account_id + '" data-value="' +
         (p.recommended ? '0' : '1') + '">' + (p.recommended ? 'Remove recommendation' : 'Recommend publicly') + '</button></article>')).join('') ||
       empty('Member portfolios will appear here.')) + '</div>';
-  } else {
+  } else if (adminTab === 'content') {
     const c = editContent || {};
     panel.innerHTML = '<div class="panel"><h3>' + (c.id ? 'Edit website content' : 'Add website content') + '</h3>' +
       '<form data-form="content"><label>Category<select name="category">' +
@@ -146,13 +212,23 @@ function renderAdmin() {
       esc(x.category + (x.published ? ' · Published' : ' · Draft')) + '</div><h3>' + esc(x.title) +
       '</h3><p>' + esc(x.body) + '</p><button class="secondary" data-action="edit-content" data-id="' + x.id +
       '">Edit</button></article>').join('') || empty('No content added yet.')) + '</div>';
+  } else {
+    panel.innerHTML = '<div class="panel"><h3>Launch newsletter</h3><p>Send one launch announcement to active subscribers. Each recipient is sent the announcement once.</p>' +
+      (adminData.mailReady ? '' : '<p class="empty">Email delivery is not configured. Set up the email provider before sending.</p>') +
+      '<form data-form="launch"><label>Subject<input name="subject" maxlength="150" required value="DraftRoom has launched"></label>' +
+      '<label>Message<textarea name="body" maxlength="10000" rows="6" required>DraftRoom is now live. Visit the community to explore what is available.</textarea></label>' +
+      '<button' + (adminData.mailReady ? '' : ' disabled') + '>Send launch announcement</button></form></div>';
   }
 }
 document.addEventListener('submit', async e => {
   const form = e.target;
   if (!form.dataset.form) return;
   e.preventDefault();
-  if (!form.reportValidity()) return;
+  if (form.dataset.form === 'join') {
+    if (!validateJoin()) return;
+    if (joinStep < 5) { setJoinStep(joinStep + 1); return; }
+    if (!validateJoin(true)) return;
+  } else if (!form.reportValidity()) return;
   const data = Object.fromEntries(new FormData(form));
   const button = form.querySelector('button:not([type="button"])');
   if (button) button.disabled = true;
@@ -160,7 +236,25 @@ document.addEventListener('submit', async e => {
     let result;
     switch (form.dataset.form) {
       case 'join':
-        result = await api('join', data); form.reset(); flashMessage = result.message; location.hash = 'home'; break;
+        result = await api('join', data); form.reset(); joinReceipt = result.message; location.hash = 'join-done'; break;
+      case 'newsletter':
+        result = await api('newsletter/subscribe', data); form.reset(); break;
+      case 'unsubscribe':
+        result = await api('newsletter/unsubscribe', {token:unsubscribeToken}); form.reset(); break;
+      case 'launch': {
+        if (!window.confirm('Send this launch announcement to all active subscribers?')) return;
+        let sent = 0;
+        while (true) {
+          const batch = await api('admin/launch', data);
+          sent += batch.sent;
+          notice('Sent ' + sent + '. ' + batch.remaining + ' remaining.');
+          if (!batch.remaining || batch.failed || !batch.sent) {
+            result = {message:'Sent ' + sent + '. ' + batch.remaining + ' remaining. Retry later if needed.'};
+            break;
+          }
+        }
+        break;
+      }
       case 'login':
         result = await api('login', data); await refresh(); location.hash = state.user.role === 'admin' ? 'admin' : 'member'; break;
       case 'invite':
@@ -181,10 +275,35 @@ document.addEventListener('submit', async e => {
         result = await api('admin/content', data); editContent = null; await loadAdmin(); await refresh(); break;
     }
     if (result && form.dataset.form !== 'join') notice(result.message);
-  } catch (error) { notice(error.message, true); }
+  } catch (error) {
+    if (form.dataset.form === 'join') { const el = $('#journey-error'); el.textContent = error.message; el.hidden = false; }
+    else notice(error.message, true);
+  }
   finally { if (button) button.disabled = false; }
 });
+document.addEventListener('input', e => {
+  if (e.target.id !== 'join-discipline') return;
+  document.querySelectorAll('[data-discipline]').forEach(b => {
+    const selected = b.dataset.discipline === e.target.value;
+    b.classList.toggle('selected', selected);
+    b.setAttribute('aria-pressed', String(selected));
+  });
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('.header').classList.contains('menu-open')) {
+    setMenuOpen(false); $('.menu-toggle').focus();
+  }
+});
 document.addEventListener('click', async e => {
+  if (e.target.closest('.menu-toggle')) { setMenuOpen(!$('.header').classList.contains('menu-open')); return; }
+  if (e.target.closest('.header-menu a') || !e.target.closest('.header')) setMenuOpen(false);
+  if (e.target.closest('[data-join-back]')) { setJoinStep(joinStep - 1, true, 'back'); return; }
+  const suggestion = e.target.closest('[data-discipline]');
+  if (suggestion) {
+    const field = $('#join-discipline'); field.value = suggestion.dataset.discipline;
+    document.querySelectorAll('[data-discipline]').forEach(b => { b.classList.toggle('selected', b === suggestion); b.setAttribute('aria-pressed', String(b === suggestion)); });
+    if (matchMedia('(pointer:fine)').matches) field.focus({preventScroll:true}); return;
+  }
   const tab = e.target.closest('[data-tab]');
   if (tab) {
     if (tab.closest('#member-tabs')) { memberTab = tab.dataset.tab; renderMember(); }
@@ -216,4 +335,5 @@ document.addEventListener('click', async e => {
   } catch (error) { notice(error.message, true); }
 });
 window.addEventListener('hashchange', () => route().catch(e => notice(e.message, true)));
+setupReveals();
 refresh().then(route).catch(e => notice(e.message, true));

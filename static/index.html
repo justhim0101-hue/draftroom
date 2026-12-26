@@ -15,7 +15,11 @@
   <div class="page">
     <header class="header">
       <a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a>
-      <nav class="nav" id="nav" aria-label="Main navigation"><a href="#login">Log in</a><a class="nav-join" href="#join">Join</a></nav>
+      <button class="menu-toggle" type="button" aria-controls="header-menu" aria-expanded="false" aria-label="Open navigation menu"><span></span><span></span><span></span></button>
+      <div class="header-menu" id="header-menu">
+        <nav class="site-links" aria-label="Explore DraftRoom"><a href="#home">Home</a><a href="#about">About</a><a href="#past-events">Events</a><a href="#newsletter">Newsletter</a></nav>
+        <nav class="nav" id="nav" aria-label="Account navigation"><a href="#login">Log in</a><a class="nav-join" href="#join">Join the waitlist</a></nav>
+      </div>
     </header>
     <main>
       <section data-view="home">
@@ -35,6 +39,18 @@
             <div class="art-bottom" aria-hidden="true"><span>THINK / CONNECT / BUILD</span></div>
           </div>
         </div>
+        <section class="public-section about-section" id="about" aria-labelledby="about-title">
+          <div class="section-heading"><div class="eyebrow"><span class="dot"></span> THE COMMUNITY</div><h2 id="about-title">About DraftRoom</h2></div>
+          <p>DraftRoom brings creatives together to share work, exchange ideas and grow through learning and collaboration. Explore member portfolios, join conversations and discover opportunities across creative disciplines.</p>
+        </section>
+        <section class="public-section" id="past-events" aria-labelledby="events-title">
+          <div class="section-heading"><div class="eyebrow"><span class="dot"></span> COMMUNITY ARCHIVE</div><h2 id="events-title">Past events</h2></div>
+          <div class="event-grid">
+            <article class="event-card"><img src="/assets/events/creative-webinar-1.jpeg" alt="Creative Webinar 1.0 event poster" loading="lazy" width="828" height="1024"><div class="event-copy"><time datetime="2025-10-18">18 October 2025</time><h3>Creative Webinar 1.0</h3><p>The Future of Creativity: Adapting, Innovation and Thriving in a New Era.</p></div></article>
+            <article class="event-card"><img src="/assets/events/creatives-webinar-2.jpeg" alt="Creatives Webinar 2.0 event poster" loading="lazy" width="828" height="1050"><div class="event-copy"><time datetime="2026-02-28">28 February 2026</time><h3>Creatives Webinar 2.0</h3><p>From Ideas to Impact.</p></div></article>
+            <article class="event-card"><img src="/assets/events/creating-without-limits.jpeg" alt="Creating Without Limits event poster" loading="lazy" width="828" height="1032"><div class="event-copy"><time datetime="2026-05-30">30 May 2026</time><h3>Creating Without Limits</h3><p>A DraftRoom Community creative event.</p></div></article>
+          </div>
+        </section>
         <section class="public-section" aria-labelledby="featured-title">
           <div class="section-heading"><div class="eyebrow"><span class="dot"></span> CREATIVE SHOWCASE</div><h2 id="featured-title">DraftRoom recommends</h2></div>
           <div id="public-portfolios" class="tiles"><p class="empty">Recommended creative portfolios will appear here.</p></div>
@@ -44,27 +60,59 @@
           <div id="public-content" class="tiles"></div>
         </section>
       </section>
-      <section class="workspace-view" data-view="join" hidden>
+      <section class="narrow workspace-view" data-view="newsletter" hidden>
         <a class="back" href="#home">← Home</a>
-        <div class="signup">
-          <div class="signup-heading"><div class="eyebrow"><span class="dot"></span> MEMBERSHIP APPLICATION</div>
-            <h2>Join the waitlist.</h2><p>Tell us about yourself and your creative journey. The team will review your application.</p></div>
-          <form id="waitlist" data-form="join">
-            <div class="fields">
-              <label>Full name<input name="name" autocomplete="name" maxlength="100" required></label>
-              <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
-              <label>Creative discipline<input name="discipline" list="disciplines" maxlength="100" required>
-                <datalist id="disciplines"><option value="Design"><option value="Photography"><option value="Film &amp; video"><option value="Writing"><option value="Music &amp; audio"><option value="Art &amp; illustration"><option value="Multidisciplinary"></datalist></label>
+        <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> DRAFTROOM NEWSLETTER</div><h2>Stay in the loop.</h2><p>Get launch news and community updates by email.</p></div>
+        <form data-form="newsletter"><label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          <label class="consent"><input name="consent" type="checkbox" required><span>I agree to receive DraftRoom newsletter and launch emails.</span></label><button>Subscribe to newsletter</button></form>
+      </section>
+      <section class="narrow workspace-view" data-view="unsubscribe" hidden>
+        <a class="back" href="#home">← Home</a><h2>Unsubscribe</h2><p>Stop receiving DraftRoom newsletter and launch emails.</p>
+        <form data-form="unsubscribe"><button>Confirm unsubscribe</button></form>
+      </section>
+      <section class="journey-shell" data-view="join" hidden>
+        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
+        <div class="journey-center">
+          <form id="waitlist" class="journey-card" data-form="join" novalidate>
+            <div class="journey-progress"><span>JOIN THE WAITLIST</span><span id="join-count" aria-live="polite">1 of 6</span></div>
+            <div class="journey-track" role="progressbar" aria-label="Application progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1"><span id="join-progress"></span></div>
+            <section class="journey-step" data-step="0">
+              <h2 tabindex="-1">What should we call you?</h2><p>Your first and last name.</p>
+              <label class="sr-only" for="join-name">Full name</label><input id="join-name" name="name" autocomplete="name" maxlength="100" placeholder="Your full name" required>
+            </section>
+            <section class="journey-step" data-step="1" hidden>
+              <h2 tabindex="-1">Where should we email you?</h2><p>We’ll send your registration confirmation and launch news here.</p>
+              <label class="sr-only" for="join-email">Email address</label><input id="join-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+            </section>
+            <section class="journey-step" data-step="2" hidden>
+              <h2 tabindex="-1">What’s your creative discipline?</h2><p>Choose a suggestion or type your own.</p>
+              <label class="sr-only" for="join-discipline">Creative discipline</label><input id="join-discipline" name="discipline" maxlength="100" placeholder="e.g. Product design" required>
+              <div class="discipline-chips"><button type="button" data-discipline="Design">Design</button><button type="button" data-discipline="Photography">Photography</button><button type="button" data-discipline="Film &amp; video">Film &amp; video</button><button type="button" data-discipline="Writing">Writing</button></div>
+            </section>
+            <section class="journey-step" data-step="3" hidden>
+              <h2 tabindex="-1">How can we reach you?</h2><p>Add your phone number and, if you like, a portfolio link.</p>
               <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="Include country code" required></label>
-              <label class="full">Portfolio <span class="optional">(optional)</span><input name="portfolio" type="url" maxlength="2048" placeholder="https://"></label>
-              <label class="full">Why do you want to join?<textarea name="reason" maxlength="1500" rows="4" required></textarea></label>
-              <label class="full">How can the community help your creative journey?<textarea name="journey" maxlength="1500" rows="4" required></textarea></label>
-            </div>
-            <label class="consent"><input name="commitment" type="checkbox" required><span>I agree to be committed to participating in The DraftRoom community.</span></label>
-            <label class="consent"><input name="consent" type="checkbox" required><span>I agree to share my details with The DraftRoom for waitlist updates.</span></label>
-            <button>Submit application <span aria-hidden="true">↗</span></button>
+              <label>Portfolio <span class="optional">(optional)</span><input name="portfolio" type="url" maxlength="2048" placeholder="https://"></label>
+            </section>
+            <section class="journey-step" data-step="4" hidden>
+              <h2 tabindex="-1">Tell us about your journey.</h2><p>We’d love to know what brings you to DraftRoom.</p>
+              <label>Why do you want to join?<textarea name="reason" maxlength="1500" rows="3" required></textarea></label>
+              <label>How can the community help you?<textarea name="journey" maxlength="1500" rows="3" required></textarea></label>
+            </section>
+            <section class="journey-step" data-step="5" hidden>
+              <h2 tabindex="-1">Ready to join?</h2><p>Confirm your preferences to submit your application.</p>
+              <label class="consent"><input name="commitment" type="checkbox" required><span>I agree to be committed to participating in The DraftRoom community.</span></label>
+              <label class="consent"><input name="consent" type="checkbox" required><span>I agree to share my details with DraftRoom and receive registration confirmation and launch emails.</span></label>
+            </section>
+            <div class="journey-actions"><button type="button" class="journey-back" data-join-back hidden>← Back</button><button class="journey-next" type="submit">Continue <span aria-hidden="true">→</span></button></div>
+            <div id="journey-error" class="journey-error" role="alert" hidden></div>
+            <p class="journey-hint">Press Enter to continue</p>
           </form>
         </div>
+      </section>
+      <section class="journey-shell" data-view="join-done" hidden>
+        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
+        <div class="journey-center"><div class="journey-card journey-success"><div class="success-mark" aria-hidden="true">✓</div><h2>You're on the list.</h2><p id="join-receipt" role="status"></p><div class="success-actions"><a class="join-link" href="https://www.instagram.com/the__draftroom/" target="_blank" rel="noopener noreferrer">Join our Instagram <span aria-hidden="true">↗</span></a><a class="success-home" href="#home">Back to DraftRoom</a></div></div></div>
       </section>
       <section class="narrow workspace-view" data-view="login" hidden>
         <a class="back" href="#home">← Home</a><h2>Log in</h2>
@@ -84,12 +132,13 @@
       </section>
       <section class="workspace-view" data-view="admin" hidden>
         <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> ADMINISTRATION</div><h2>DraftRoom admin</h2><p>Manage applications, community reviews and website content.</p></div>
-        <div class="tabs" id="admin-tabs"><button data-tab="applications">Applications</button><button data-tab="moderation">Post review</button><button data-tab="recommendations">Portfolios</button><button data-tab="content">Website content</button></div>
+        <div class="admin-stats" id="admin-stats"></div>
+        <div class="tabs" id="admin-tabs"><button data-tab="applications">Applications</button><button data-tab="moderation">Post review</button><button data-tab="recommendations">Portfolios</button><button data-tab="content">Website content</button><button data-tab="newsletter">Newsletter</button></div>
         <div id="admin-panel"></div>
       </section>
       <p id="notice" role="status" aria-live="polite"></p>
     </main>
-    <footer><span>© The DraftRoom</span><span>Think / Connect / Build</span></footer>
+    <footer><span>© The DraftRoom</span><nav class="footer-links" aria-label="Explore DraftRoom"><a href="#about">About</a><a href="#past-events">Past events</a><a href="#newsletter">Newsletter</a></nav><span>Think / Connect / Build</span></footer>
   </div>
 </body>
 </html>

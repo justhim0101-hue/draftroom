@@ -7,6 +7,7 @@ import re
 import secrets
 import smtplib
 import sqlite3
+import mailing
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -14,6 +15,7 @@ from http.cookies import SimpleCookie
 from urllib.parse import urlsplit, parse_qs
 
 DB = None
+DUMMY_PASSWORD_HASH = None
 KINDS = {"discussion", "announcement", "promotion"}
 CONTENT_TYPES = {"homepage", "learning", "events", "collaboration", "agency"}
 
@@ -78,6 +80,14 @@ def configure(path):
           body TEXT NOT NULL, link TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0,
           updated TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS dr_subscribers (
+          email TEXT PRIMARY KEY, unsubscribe_token TEXT UNIQUE NOT NULL, source TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1, subscribed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          launch_state TEXT NOT NULL DEFAULT 'pending'
+        );
+        CREATE TABLE IF NOT EXISTS dr_rate_limits (
+          bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at TEXT NOT NULL
+        );
         """)
         columns = {row["name"] for row in c.execute("PRAGMA table_info(signups)")}
         for name, definition in [
@@ -130,12 +140,82 @@ def send_invite(email, name, link):
 
 
 class PlatformMixin:
-    def json_reply(self, status, data, cookie=None):
+    def site_url(self):
+        return os.getenv("APP_BASE_URL", f"http://127.0.0.1:{self.server.server_address[1]}").rstrip("/")
+
+    def send_response(self, code, message=None):
+        self._security_headers_written = False
+        super().send_response(code, message)
+
+    def end_headers(self):
+        if not getattr(self, "_security_headers_written", False):
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+            if self.path.startswith("/api/"):
+                self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            else:
+                self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; "
+                                 "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+                                 "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+            self._security_headers_written = True
+        super().end_headers()
+
+    def same_origin(self):
+        if self.headers.get("Sec-Fetch-Site", "").lower() == "cross-site":
+            return False
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        try:
+            return bool(host) and urlsplit(origin).netloc == host
+        except ValueError:
+            return False
+
+    def client_ip(self):
+        raw = (self.headers.get("X-Vercel-Forwarded-For") or self.headers.get("X-Real-IP")
+               or self.headers.get("X-Forwarded-For")
+               or (self.client_address[0] if self.client_address else "unknown"))
+        return str(raw).split(",")[0].strip() or "unknown"
+
+    def rate_limited(self, c, name, limit, window, key=None):
+        bucket = digest(f"{key or self.client_ip()}|{name}")
+        current = now()
+        row = c.execute("SELECT hits, reset_at FROM dr_rate_limits WHERE bucket=?", (bucket,)).fetchone()
+        if row:
+            try:
+                reset_at = datetime.fromisoformat(row["reset_at"])
+            except ValueError:
+                reset_at = current
+            if reset_at <= current:
+                hits, reset_at = 1, current + timedelta(seconds=window)
+            else:
+                hits = row["hits"] + 1
+        else:
+            hits, reset_at = 1, current + timedelta(seconds=window)
+        if secrets.randbelow(100) == 0:
+            c.execute("DELETE FROM dr_rate_limits WHERE reset_at < ?", ((current - timedelta(days=1)).isoformat(),))
+        if hits > limit:
+            return max(1, int((reset_at - current).total_seconds()))
+        c.execute("""INSERT INTO dr_rate_limits (bucket,hits,reset_at) VALUES (?,?,?)
+          ON CONFLICT(bucket) DO UPDATE SET hits=excluded.hits, reset_at=excluded.reset_at""",
+                  (bucket, hits, reset_at.isoformat()))
+        return 0
+
+    def rate_reply(self, retry):
+        return self.json_reply(429, {"message": "Too many attempts. Please try again shortly."},
+                               headers={"Retry-After": str(retry)})
+
+    def json_reply(self, status, data, cookie=None, headers=None):
         body = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         if cookie:
             secure = "; Secure" if os.getenv("APP_BASE_URL", "").startswith("https://") else ""
             self.send_header("Set-Cookie", f"draftroom_session={cookie}; Path=/; HttpOnly; SameSite=Lax{secure}"
@@ -186,7 +266,11 @@ class PlatformMixin:
                   JOIN accounts a ON a.id=p.author_id ORDER BY p.id DESC""")]
                 content = [dict(r) for r in c.execute("SELECT * FROM content ORDER BY id DESC")]
                 return self.json_reply(200, {"applications": applications, "posts": posts,
-                                             "portfolios": self.portfolio_list(c), "content": content})
+                                             "portfolios": self.portfolio_list(c), "content": content,
+                                             "stats": {"registrations": len(applications),
+                                                       "members": c.execute("SELECT COUNT(*) FROM accounts WHERE role='member'").fetchone()[0],
+                                                       "subscribers": c.execute("SELECT COUNT(*) FROM dr_subscribers WHERE active=1").fetchone()[0]},
+                                             "mailReady": mailing.mail_ready()})
         return self.json_reply(404, {"message": "Page not found."})
 
     @staticmethod
@@ -210,6 +294,10 @@ class PlatformMixin:
         path = urlsplit(self.path).path
         if not path.startswith("/api/"):
             return self.json_reply(404, {"message": "Page not found."})
+        if not self.same_origin():
+            return self.json_reply(403, {"message": "Request origin is not allowed."})
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            return self.json_reply(415, {"message": "Unsupported content type."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 32768:
@@ -222,15 +310,57 @@ class PlatformMixin:
         with database() as c:
             user = self.current_user(c)
             if path == "/api/join":
+                retry = self.rate_limited(c, "join", 10, 600)
+                if retry:
+                    return self.rate_reply(retry)
                 return self.apply(c, data)
+            if path == "/api/newsletter/subscribe":
+                retry = self.rate_limited(c, "newsletter-subscribe", 10, 600)
+                if retry:
+                    return self.rate_reply(retry)
+                email = str(data.get("email", "")).strip().lower()
+                if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or data.get("consent") not in (True, "on"):
+                    return self.json_reply(400, {"message": "Enter a valid email and confirm your subscription."})
+                token = mailing.subscribe(c, email, "newsletter")
+                if token:
+                    mailing.send_mail(email, "Welcome to DraftRoom updates",
+                        "You are subscribed to DraftRoom newsletter and launch updates." + mailing.unsubscribe_line(self.site_url(), token))
+                receipt = ("Thanks. If this address is new, check your email for confirmation."
+                           if mailing.mail_ready() else "Your subscription is recorded.")
+                return self.json_reply(200, {"message": receipt})
+            if path == "/api/newsletter/unsubscribe":
+                retry = self.rate_limited(c, "newsletter-unsubscribe", 20, 600)
+                if retry:
+                    return self.rate_reply(retry)
+                token = str(data.get("token", ""))
+                if not token:
+                    return self.json_reply(400, {"message": "This unsubscribe link is invalid."})
+                c.execute("UPDATE dr_subscribers SET active=0 WHERE unsubscribe_token=?", (token,))
+                return self.json_reply(200, {"message": "You have been unsubscribed from DraftRoom updates."})
             if path == "/api/login":
                 email = str(data.get("email", "")).strip().lower()
                 password = str(data.get("password", ""))
+                retry = self.rate_limited(c, "login", 20, 900)
+                if not retry and email:
+                    retry = self.rate_limited(c, "login-email", 30, 900, email)
+                if retry:
+                    return self.rate_reply(retry)
+                if not email or len(email) > 254 or not password or len(password) > 128:
+                    return self.json_reply(400, {"message": "Email or password is incorrect."})
                 account = c.execute("SELECT * FROM accounts WHERE email=?", (email,)).fetchone()
-                if not account or not password_matches(password, account["password"]):
+                if not account:
+                    global DUMMY_PASSWORD_HASH
+                    if DUMMY_PASSWORD_HASH is None:
+                        DUMMY_PASSWORD_HASH = password_hash(secrets.token_urlsafe(16))
+                    password_matches(password, DUMMY_PASSWORD_HASH)
+                    return self.json_reply(400, {"message": "Email or password is incorrect."})
+                if not password_matches(password, account["password"]):
                     return self.json_reply(400, {"message": "Email or password is incorrect."})
                 return self.json_reply(200, {"message": "Logged in."}, self.new_session(c, account["id"]))
             if path == "/api/invite/accept":
+                retry = self.rate_limited(c, "invite-accept", 20, 900)
+                if retry:
+                    return self.rate_reply(retry)
                 return self.accept_invite(c, data)
             if path == "/api/logout":
                 cookie = SimpleCookie(self.headers.get("Cookie", ""))
@@ -241,6 +371,14 @@ class PlatformMixin:
                 return self.json_reply(401, {"message": "Please log in first."})
             if path.startswith("/api/admin/") and user["role"] != "admin":
                 return self.json_reply(403, {"message": "Administrator access required."})
+            if path == "/api/admin/launch":
+                subject, body = str(data.get("subject", "")).strip(), str(data.get("body", "")).strip()
+                if not subject or len(subject) > 150 or "\n" in subject or "\r" in subject or not body or len(body) > 10000:
+                    return self.json_reply(400, {"message": "Enter a subject and launch message."})
+                result = mailing.launch_batch(c, self.site_url(), subject, body)
+                if result.get("unavailable"):
+                    return self.json_reply(503, {"message": "Configure email delivery before sending."})
+                return self.json_reply(200, result)
             if path == "/api/admin/application":
                 return self.review_application(c, data)
             if path == "/api/posts":
@@ -282,12 +420,22 @@ class PlatformMixin:
             or d.get("consent") not in (True, "on") or d.get("commitment") not in (True, "on")):
             return self.json_reply(400, {"message": "Please complete all required fields and confirm consent."})
         stamp = now().isoformat()
-        c.execute("""INSERT OR IGNORE INTO signups
+        added = c.execute("""INSERT OR IGNORE INTO signups
           (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at,status)
           VALUES (?,?,?,?,?,?,?,?,?,'pending')""",
                   (f["name"], f["email"], f["discipline"], f["phone"], f["portfolio"],
                    f["reason"], f["journey"], stamp, stamp))
-        return self.json_reply(200, {"message": "Application received. The DraftRoom team will review it."})
+        receipt = ("Application received. If this is a new application, check your email for confirmation."
+                   if mailing.mail_ready() else
+                   "Application received. Email confirmation is currently unavailable.")
+        if not added.rowcount:
+            return self.json_reply(200, {"message": receipt})
+        token = mailing.subscribe(c, f["email"], "waitlist")
+        if token:
+            mailing.send_mail(f["email"], "Your DraftRoom waitlist registration",
+                "Your DraftRoom waitlist registration has been received. We will email you when we launch."
+                + mailing.unsubscribe_line(self.site_url(), token))
+        return self.json_reply(200, {"message": receipt})
 
     def review_application(self, c, d):
         application = c.execute("SELECT * FROM signups WHERE id=?", (d.get("id"),)).fetchone()
