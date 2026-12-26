@@ -133,7 +133,11 @@ async function loadMember() {
   renderMember();
 }
 function renderMember() {
-  document.querySelectorAll('#member-tabs button').forEach(b => b.classList.toggle('selected', b.dataset.tab === memberTab));
+  document.querySelectorAll('#member-tabs button').forEach(b => {
+    const selected = b.dataset.tab === memberTab;
+    b.classList.toggle('selected', selected);
+    b.setAttribute('aria-selected', String(selected));
+  });
   const panel = $('#member-panel');
   if (memberTab === 'community') {
     panel.innerHTML = '<div class="panel"><h3>Community discussion</h3><form data-form="post">' +
@@ -172,7 +176,11 @@ function renderAdmin() {
   $('#admin-stats').innerHTML = [['registrations','Waitlist registrations'],['members','Active members'],['subscribers','Newsletter & launch subscribers']]
     .map(([key,label]) => '<div class="stat-card"><span>' + esc(label) + '</span><strong>' +
       Number(stats[key] || 0).toLocaleString() + '</strong></div>').join('');
-  document.querySelectorAll('#admin-tabs button').forEach(b => b.classList.toggle('selected', b.dataset.tab === adminTab));
+  document.querySelectorAll('#admin-tabs button').forEach(b => {
+    const selected = b.dataset.tab === adminTab;
+    b.classList.toggle('selected', selected);
+    b.setAttribute('aria-selected', String(selected));
+  });
   const panel = $('#admin-panel');
   if (adminTab === 'applications') {
     panel.innerHTML = '<h3>Membership applications</h3><div class="stack">' +

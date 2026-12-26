@@ -127,14 +127,14 @@
       </section>
       <section class="workspace-view" data-view="member" hidden>
         <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> MEMBER SPACE</div><h2>Member dashboard</h2><p>Share ideas, discover creatives and shape your portfolio.</p></div>
-        <div class="tabs" id="member-tabs"><button data-tab="community">Community</button><button data-tab="portfolios">Creative directory</button><button data-tab="my-portfolio">My portfolio</button></div>
-        <div id="member-panel"></div>
+        <div class="tabs" id="member-tabs" role="tablist" aria-label="Member sections"><button type="button" role="tab" aria-selected="false" data-tab="community">Community</button><button type="button" role="tab" aria-selected="false" data-tab="portfolios">Creative directory</button><button type="button" role="tab" aria-selected="false" data-tab="my-portfolio">My portfolio</button></div>
+        <div id="member-panel" role="tabpanel"></div>
       </section>
       <section class="workspace-view" data-view="admin" hidden>
         <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> ADMINISTRATION</div><h2>DraftRoom admin</h2><p>Manage applications, community reviews and website content.</p></div>
         <div class="admin-stats" id="admin-stats"></div>
-        <div class="tabs" id="admin-tabs"><button data-tab="applications">Applications</button><button data-tab="moderation">Post review</button><button data-tab="recommendations">Portfolios</button><button data-tab="content">Website content</button><button data-tab="newsletter">Newsletter</button></div>
-        <div id="admin-panel"></div>
+        <div class="tabs" id="admin-tabs" role="tablist" aria-label="Admin sections"><button type="button" role="tab" aria-selected="false" data-tab="applications">Applications</button><button type="button" role="tab" aria-selected="false" data-tab="moderation">Post review</button><button type="button" role="tab" aria-selected="false" data-tab="recommendations">Portfolios</button><button type="button" role="tab" aria-selected="false" data-tab="content">Website content</button><button type="button" role="tab" aria-selected="false" data-tab="newsletter">Newsletter</button></div>
+        <div id="admin-panel" role="tabpanel"></div>
       </section>
       <p id="notice" role="status" aria-live="polite"></p>
     </main>
