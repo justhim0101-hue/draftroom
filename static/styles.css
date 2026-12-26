@@ -481,3 +481,14 @@ body.join-mode .page>main{max-width:none;padding:0}
   .header-menu{background:linear-gradient(135deg,#e0f5ec,#eee3fc);max-height:calc(100dvh - 82px);overflow-y:auto}
   .menu-toggle:hover,.menu-open .menu-toggle,.menu-open .menu-toggle:hover{background:#e6d7fa;border-color:#c5afe7;box-shadow:none}
 }
+
+/* Past events: swipeable card rail on phones */
+@media(max-width:680px){
+  .event-grid{display:flex;gap:12px;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;padding:2px 0 16px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .event-grid::-webkit-scrollbar{display:none}
+  .event-grid:focus-visible{outline:3px solid #b8a5f2;outline-offset:4px;border-radius:18px}
+  .event-card{flex:0 0 84%;max-width:340px;display:flex;flex-direction:column;scroll-snap-align:start}
+  .event-card img{max-height:none}
+  .event-copy{display:flex;flex-direction:column;flex:1}
+  .event-copy p{font-size:14px;line-height:1.55}
+}
