@@ -88,7 +88,7 @@ async function refresh() {
   $('#nav').innerHTML = state.user
     ? '<a class="nav-dashboard" href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
       '<button class="text-button nav-logout" data-action="logout">Log out</button>'
-    : '<a class="nav-newsletter" href="#newsletter">Newsletter</a><a href="#login">Log in</a><a class="nav-join" href="#join">Join</a>';
+    : '<a href="#login">Log in</a><a class="nav-join" href="#join">Join the waitlist</a>';
   $('.header').classList.toggle('signed-in', Boolean(state.user));
   const join = $('.join-link');
   join.href = state.user ? '#member' : '#join';
@@ -303,6 +303,7 @@ document.addEventListener('keydown', e => {
   }
 });
 document.addEventListener('click', async e => {
+  if (e.target.closest('.skip-link')) { e.preventDefault(); $('#main-content').focus(); return; }
   if (e.target.closest('.menu-toggle')) { setMenuOpen(!$('.header').classList.contains('menu-open')); return; }
   if (e.target.closest('.header-menu a') || !e.target.closest('.header')) setMenuOpen(false);
   if (e.target.closest('[data-join-back]')) { setJoinStep(joinStep - 1, true, 'back'); return; }
