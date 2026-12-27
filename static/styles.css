@@ -14,13 +14,13 @@ a{color:inherit}
 .eyebrow,.art-top,.art-bottom,.preview span{font-family:Arial,Helvetica,sans-serif;font-size:11px;font-weight:700;letter-spacing:1.7px}
 .eyebrow{display:flex;align-items:center;gap:9px;color:var(--purple)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--purple)}
-h1{font-size:clamp(48px,6.15vw,104px);line-height:.98;letter-spacing:-.075em;margin:24px 0 20px;font-weight:750}
+h1{font-size:clamp(48px,6.15vw,104px);line-height:.98;letter-spacing:-.03em;margin:24px 0 20px;font-weight:750}
 h1 em{font-family:'Host Grotesk',Helvetica,Arial,sans-serif;font-style:normal;font-weight:500;color:var(--purple);letter-spacing:-.07em}
 .lead{font-size:clamp(16px,1.4vw,22px);line-height:1.5;max-width:540px;margin:0 0 25px;color:#414359}
 form{max-width:540px}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 label{display:block;font-size:13px;font-weight:700}
-input:not([type=checkbox]),select{display:block;width:100%;height:46px;border:1px solid #bdb9cc;border-radius:8px;background:#fff;color:var(--ink);font:inherit;font-size:15px;font-weight:400;padding:0 12px;margin-top:7px}
+input:not([type=checkbox]),select{display:block;width:100%;height:46px;border:2px solid #857C96;border-radius:12px;background:#fff;color:var(--ink);font:inherit;font-size:15px;font-weight:400;padding:0 12px;margin-top:7px}
 input::placeholder{color:#777589}
 input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--purple);outline-offset:3px}
 .select-label{margin-top:14px}
@@ -331,7 +331,7 @@ footer{border-top:1px solid var(--line);gap:12px;flex-wrap:wrap}
 .journey-step h2:focus{outline:none}
 .journey-step p,.journey-success p{font-size:16px;line-height:1.5;color:var(--muted-ink);margin:0 0 20px}
 .journey-step label:not(.sr-only):not(.consent){margin-top:14px;font-size:14px}
-.journey-step input:not([type=checkbox]),.journey-step textarea{width:100%;margin-top:8px;font-size:16px;background:#fff;border:1px solid #cfc3df;border-radius:11px}
+.journey-step input:not([type=checkbox]),.journey-step textarea{width:100%;margin-top:8px;font-size:16px;background:#fff;border:2px solid #857C96;border-radius:12px}
 .journey-step input:not([type=checkbox]){height:50px}
 .journey-step .consent{font-size:15px;align-items:flex-start;line-height:1.45;margin:12px 0}
 .journey-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:24px}
@@ -435,6 +435,7 @@ body.join-mode .header{display:none}
 .intro .lead{max-width:480px;font-size:clamp(17px,1.55vw,22px);line-height:1.5;color:#484357}
 .intro .join-link{min-width:210px;min-height:52px;padding:0 22px}
 .hero-index{display:flex;align-items:center;gap:10px;margin-top:clamp(26px,4vw,58px);color:#72677e;font:700 10px/1.3 Helvetica,Arial,sans-serif;letter-spacing:.11em;white-space:nowrap}
+.value-prop{margin:8px 0 20px;font-size:14px;line-height:1.5;color:var(--muted);background:var(--paper);border-radius:12px;padding:12px 16px;display:inline-block}
 .index-line{height:1px;flex:1;max-width:70px;background:#c9bdd5}
 .art{min-height:clamp(320px,34vw,510px);aspect-ratio:1.12;border-radius:26px;background:radial-gradient(ellipse at 12% 10%,#d6f4e8,transparent 48%),radial-gradient(ellipse at 90% 90%,#f9ded1,transparent 44%),linear-gradient(135deg,#f4f4fb,#e9dcfa);border:1px solid #d8cce8;box-shadow:0 5px 0 #dfd5eb,0 18px 35px #4e346017}
 .art::after{inset:12px;border-color:#ffffffa0;border-radius:17px}

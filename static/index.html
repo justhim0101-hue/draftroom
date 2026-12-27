@@ -15,7 +15,7 @@
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="page">
     <header class="header">
-      <a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a>
+      <a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The DraftRoom</span></a>
       <button class="menu-toggle" type="button" aria-controls="header-menu" aria-expanded="false" aria-label="Open navigation menu"><span></span><span></span><span></span></button>
       <div class="header-menu" id="header-menu">
         <nav class="site-links" aria-label="Explore DraftRoom"><a href="#home">Home</a><a href="#about">About</a><a href="#past-events">Events</a><a href="#newsletter">Newsletter</a></nav>
@@ -29,6 +29,7 @@
             <div class="eyebrow"><span class="dot"></span> CREATIVE COMMUNITY</div>
             <h1>Think. Connect.<br><em>Build.</em></h1>
             <p class="lead">The DraftRoom is where creatives come together to learn, share their work and build lasting collaborations.</p>
+            <p class="value-prop">Free to apply. Takes 2 minutes.</p>
             <a class="join-link" href="#join">Join the waitlist <span aria-hidden="true">↘</span></a>
             <div class="hero-index" aria-hidden="true"><span>01 / COMMUNITY</span><span class="index-line"></span><span>THINK · CONNECT · BUILD</span></div>
           </div>
@@ -118,7 +119,7 @@
         <form data-form="unsubscribe"><button>Confirm unsubscribe</button></form>
       </section>
       <section class="journey-shell" data-view="join" hidden>
-        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
+        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The DraftRoom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
         <div class="journey-center">
           <form id="waitlist" class="journey-card" data-form="join" novalidate>
             <div class="journey-progress"><span>JOIN THE WAITLIST</span><span id="join-count" aria-live="polite">1 of 6</span></div>
@@ -153,19 +154,22 @@
             </section>
             <div class="journey-actions"><button type="button" class="journey-back" data-join-back hidden>← Back</button><button class="journey-next" type="submit">Continue <span aria-hidden="true">→</span></button></div>
             <div id="journey-error" class="journey-error" role="alert" hidden></div>
-            <p class="journey-hint">Press Enter to continue</p>
+            <p class="journey-hint" style="display:none">Press Enter to continue</p>
           </form>
         </div>
       </section>
       <section class="journey-shell" data-view="join-done" hidden>
-        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The Draftroom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
+        <div class="journey-header"><a class="brand" href="#home"><img src="/assets/mark.png" alt=""><span>The DraftRoom</span></a><a class="journey-exit" href="#home">← Back to site</a></div>
         <div class="journey-center"><div class="journey-card journey-success"><div class="success-mark" aria-hidden="true">✓</div><h2>You're on the list.</h2><p id="join-receipt" role="status"></p><div class="success-actions"><a class="join-link" href="https://www.instagram.com/the__draftroom/" target="_blank" rel="noopener noreferrer">Join our Instagram <span aria-hidden="true">↗</span></a><a class="success-home" href="#home">Back to DraftRoom</a></div></div></div>
       </section>
       <section class="narrow workspace-view" data-view="login" hidden>
         <a class="back" href="#home">← Home</a><h2>Log in</h2>
         <form data-form="login"><label>Email address<input name="email" type="email" autocomplete="email" required></label>
-          <label>Password<input name="password" type="password" autocomplete="current-password" required></label><button>Log in</button></form>
-        <p>New to DraftRoom? <a href="#join">Apply for membership</a></p>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <p style="font-size:12px;color:var(--muted);margin-top:8px">
+            <a href="#forgot" style="color:inherit">Forgot password?</a>
+          </p>
+        </form><p>New to DraftRoom? <a href="#join">Apply for membership</a></p>
       </section>
       <section class="narrow workspace-view" data-view="invite" hidden>
         <h2>Create your account</h2><p>Your application has been approved. Choose a password to activate your membership.</p>
@@ -173,7 +177,7 @@
           <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" required></label><button>Create account</button></form>
       </section>
       <section class="workspace-view" data-view="member" hidden>
-        <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> MEMBER SPACE</div><h2>Member dashboard</h2><p>Share ideas, discover creatives and shape your portfolio.</p></div>
+        <div class="workspace-title"><div class="eyebrow"><span class="dot"></span> MEMBER SPACE</div><h2>Think. Connect. Build.</h2><p>Share ideas, discover creatives and shape your portfolio.</p></div>
         <div class="tabs" id="member-tabs" role="tablist" aria-label="Member sections"><button type="button" role="tab" aria-selected="false" data-tab="community">Community</button><button type="button" role="tab" aria-selected="false" data-tab="portfolios">Creative directory</button><button type="button" role="tab" aria-selected="false" data-tab="my-portfolio">My portfolio</button></div>
         <div id="member-panel" role="tabpanel"></div>
       </section>
