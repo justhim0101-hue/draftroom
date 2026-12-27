@@ -492,3 +492,16 @@ body.join-mode .page>main{max-width:none;padding:0}
   .event-copy{display:flex;flex-direction:column;flex:1}
   .event-copy p{font-size:14px;line-height:1.55}
 }
+
+/* About: the full DraftRoom story from the brand graphic */
+.about-section{align-items:start}
+.about-section .section-heading{min-width:0}
+.about-section .section-heading h2{margin-bottom:18px}
+.about-section .about-lead{font-size:clamp(19px,1.75vw,25px);line-height:1.5;color:var(--ink);max-width:560px;margin:0}
+.about-copy{display:grid;gap:16px;justify-self:end;max-width:720px;min-width:0}
+.about-copy p{font-size:clamp(17px,1.35vw,19px);line-height:1.65;color:#4d4660;margin:0;max-width:none}
+@media(max-width:800px){
+  .about-section{grid-template-columns:minmax(0,1fr);gap:22px}
+  .about-section .about-lead{font-size:clamp(18px,2.4vw,22px);max-width:none}
+  .about-copy{justify-self:start;max-width:none;gap:14px}
+}
