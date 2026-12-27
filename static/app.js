@@ -126,8 +126,8 @@ function setJoinStep(index, focus = true, direction = 'forward') {
   $('#join-progress').style.width = ((joinStep + 1) / steps.length * 100) + '%';
   $('[data-join-back]').hidden = joinStep === 0;
   const next = form.querySelector('.journey-next');
-  next.innerHTML = joinStep === steps.length - 1 ? 'Submit application <span aria-hidden="true">↗</span>' : 'Continue <span aria-hidden="true">→</span>';
-  $('.journey-hint').textContent = joinStep === steps.length - 1 ? 'Review your answers before submitting' : joinStep === 4 ? 'Use Continue when you’re ready' : 'Press Enter to continue';
+  next.innerHTML = joinStep === steps.length - 1 ? 'Apply to join <span aria-hidden="true">↘</span>' : 'Continue <span aria-hidden="true">→</span>';
+  $('.journey-hint').textContent = joinStep === steps.length - 1 ? 'Review your answers before applying' : 'Press Enter to continue';
   $('#journey-error').hidden = true;
   if (focus) {
     const step = steps[joinStep];
@@ -176,16 +176,17 @@ async function refresh() {
   $('#nav').innerHTML = state.user
     ? '<a class="nav-dashboard" href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
       '<button class="text-button nav-logout" data-action="logout">Log out</button>'
-    : '<a href="#login">Log in</a><a class="nav-join" href="#join">Join the waitlist</a>';
+    : '<a href="#login">Log in</a><a class="nav-join" href="#join">Apply to join</a>';
   $('.header').classList.toggle('signed-in', Boolean(state.user));
   const join = $('.join-link');
   join.href = state.user ? '#member' : '#join';
-  join.innerHTML = state.user ? 'My dashboard <span aria-hidden="true">↗</span>' : 'Join the waitlist <span aria-hidden="true">↘</span>';
-  $('#public-portfolios').innerHTML = state.portfolios.map(portfolioCard).join('') || empty('Recommended creative portfolios will appear here.');
-  const categories = ['homepage','learning','events','collaboration','agency'];
-  $('#public-content').innerHTML = state.content.map(contentCard).join('') ||
-    categories.slice(1).map(c => '<article class="tile"><div class="tag">Coming soon</div><h3>' +
-      esc(c[0].toUpperCase() + c.slice(1)) + '</h3><p>Updates will appear here when available.</p></article>').join('');
+  join.innerHTML = state.user ? 'My dashboard <span aria-hidden="true">↗</span>' : 'Apply to join <span aria-hidden="true">↘</span>';
+  const portfolios = state.portfolios || [];
+  const content = state.content || [];
+  $('#public-portfolios').innerHTML = portfolios.map(portfolioCard).join('');
+  $('#public-portfolios-section').hidden = portfolios.length === 0;
+  $('#public-content').innerHTML = content.map(contentCard).join('');
+  $('#public-content-section').hidden = content.length === 0;
 }
 async function route() {
   setMenuOpen(false);
@@ -323,7 +324,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   if (form.dataset.form === 'join') {
     if (!validateJoin()) return;
-    if (joinStep < 5) { setJoinStep(joinStep + 1); return; }
+    const steps = [...form.querySelectorAll('.journey-step')];
+    if (joinStep < steps.length - 1) { setJoinStep(joinStep + 1); return; }
     if (!validateJoin(true)) return;
   } else if (!form.reportValidity()) return;
   const data = Object.fromEntries(new FormData(form));

@@ -413,12 +413,11 @@ class PlatformMixin:
         if (not 1 <= len(f["name"]) <= 100 or len(f["email"]) > 254
             or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", f["email"])
             or not 1 <= len(f["discipline"]) <= 100 or len(f["phone"]) > 30
-            or not re.fullmatch(r"[+0-9 ()\-.]+", f["phone"])
-            or not 7 <= len(re.sub(r"\D", "", f["phone"])) <= 15
-            or not safe_link(f["portfolio"]) or not 1 <= len(f["reason"]) <= 1500
-            or not 1 <= len(f["journey"]) <= 1500
-            or d.get("consent") not in (True, "on") or d.get("commitment") not in (True, "on")):
-            return self.json_reply(400, {"message": "Please complete all required fields and confirm consent."})
+            or (f["phone"] and (not re.fullmatch(r"[+0-9 ()\-.]+", f["phone"])
+                or not 7 <= len(re.sub(r"\D", "", f["phone"])) <= 15))
+            or not safe_link(f["portfolio"]) or len(f["reason"]) > 1500
+            or len(f["journey"]) > 1500):
+            return self.json_reply(400, {"message": "Please complete all required fields."})
         stamp = now().isoformat()
         added = c.execute("""INSERT OR IGNORE INTO signups
           (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at,status)

@@ -164,10 +164,10 @@ export default async function handler(req, res) {
       const name=text(d.name), email=text(d.email).toLowerCase(), discipline=text(d.discipline), phone=text(d.phone);
       const portfolio=text(d.portfolio), reason=text(d.reason), journey=text(d.journey);
       if (!name || name.length>100 || !emailOK(email) || !discipline || discipline.length>100 ||
-          phone.length>30 || !/^[+0-9 ()\-.]+$/.test(phone) || phone.replace(/\D/g,'').length<7 ||
-          phone.replace(/\D/g,'').length>15 || !linkOK(portfolio) || !reason || reason.length>1500 ||
-          !journey || journey.length>1500 || ![true,'on'].includes(d.consent) || ![true,'on'].includes(d.commitment))
-        return reply(400,{message:'Please complete all required fields and confirm consent.'});
+          phone.length>30 || (phone && (!/^[+0-9 ()\-.]+$/.test(phone) || phone.replace(/\D/g,'').length<7 ||
+          phone.replace(/\D/g,'').length>15)) || !linkOK(portfolio) || reason.length>1500 ||
+          journey.length>1500 || (d.consent !== undefined && ![true,'on',false,'off',''].includes(d.consent)))
+        return reply(400,{message:'Please complete all required fields.'});
       const added = await q(`INSERT INTO draftroom_signups (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),NOW()) ON CONFLICT(email) DO NOTHING RETURNING id`,
         [name,email,discipline,phone,portfolio,reason,journey]);
