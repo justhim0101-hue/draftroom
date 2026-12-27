@@ -6,6 +6,94 @@ let state = {user:null, content:[], portfolios:[]};
 let memberData = {}, adminData = {}, memberTab = 'community', adminTab = 'applications';
 let inviteToken = '', unsubscribeToken = '', editContent = null, flashMessage = '';
 let joinStep = 0, joinReceipt = '', lastView = '';
+let aboutDeckLayout = null;
+
+function setupAboutDeck() {
+  const deck = $('[data-about-deck]');
+  if (!deck) return;
+  const section = deck.closest('.about-section');
+  const stage = deck.querySelector('.about-stage');
+  const cards = [...deck.querySelectorAll('.about-card')];
+  if (!section || !stage || cards.length < 2) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const header = $('.header');
+  const n = cards.length;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let metrics = null, ticking = false, resizeTimer = 0;
+
+  function clearDeck() {
+    section.classList.remove('deck-on');
+    deck.classList.remove('deck-ready');
+    stage.setAttribute('tabindex', '0');
+    cards.forEach(card => { card.style.transform = ''; card.style.opacity = ''; card.style.zIndex = ''; card.style.pointerEvents = ''; });
+    ['--deck-w','--deck-h','--deck-top','--deck-step','--deck-n','--deck-pin'].forEach(prop => deck.style.removeProperty(prop));
+  }
+
+  function update() {
+    if (!metrics || !deck.classList.contains('deck-ready')) return;
+    const p = clamp((metrics.top - deck.getBoundingClientRect().top) / metrics.step, 0, n - 1);
+    cards.forEach((card, i) => {
+      const out = i < n - 1 ? clamp(p - i, 0, 1) : 0;
+      const enter = i > 0 ? 1 - clamp(p - (i - 1), 0, 1) : 0;
+      if (out >= 1) {
+        card.style.transform = 'translate(-7%, -118%) rotate(-5.5deg) scale(.93)';
+        card.style.opacity = '0';
+        card.style.pointerEvents = 'none';
+      } else if (out > 0) {
+        card.style.transform = 'translate(' + (-out * 7).toFixed(2) + '%, ' + (-out * 118).toFixed(2) + '%) rotate(' + (-out * 5.5).toFixed(2) + 'deg) scale(' + (1 - out * 0.07).toFixed(3) + ')';
+        card.style.opacity = (out > 0.7 ? clamp(1 - (out - 0.7) / 0.3, 0, 1) : 1).toFixed(3);
+        card.style.pointerEvents = out > 0.5 ? 'none' : '';
+      } else {
+        card.style.transform = 'translateY(' + (enter * 26).toFixed(1) + 'px) scale(' + (1 - enter * 0.065).toFixed(3) + ')';
+        card.style.opacity = '1';
+        card.style.pointerEvents = '';
+      }
+      card.style.zIndex = String(n - i);
+    });
+  }
+
+  function measure() {
+    metrics = null;
+    if (document.body.classList.contains('join-mode') || !deck.clientWidth) { clearDeck(); return; }
+    section.classList.remove('deck-on');
+    deck.classList.remove('deck-ready');
+    cards.forEach(card => { card.style.transform = ''; card.style.opacity = ''; card.style.zIndex = ''; card.style.pointerEvents = ''; });
+    const width = Math.min(Math.floor(deck.clientWidth), 560);
+    deck.classList.add('deck-measure');
+    deck.style.setProperty('--deck-w', width + 'px');
+    let naturalH = 0;
+    cards.forEach(card => { naturalH = Math.max(naturalH, Math.ceil(card.getBoundingClientRect().height)); });
+    deck.classList.remove('deck-measure');
+    const headerH = header ? header.getBoundingClientRect().height : 0;
+    const minTop = Math.round(headerH + 10);
+    const avail = innerHeight - minTop - 12;
+    if (reduce.matches || innerHeight < 520 || naturalH > avail) { clearDeck(); return; }
+    const top = Math.max(minTop, Math.round((innerHeight - naturalH) / 2));
+    const step = Math.round(clamp(naturalH * 0.62, 230, 400));
+    deck.style.setProperty('--deck-h', naturalH + 'px');
+    deck.style.setProperty('--deck-top', top + 'px');
+    deck.style.setProperty('--deck-step', step + 'px');
+    deck.style.setProperty('--deck-n', String(n));
+    deck.style.setProperty('--deck-pin', ((n - 1) * step + Math.round(step * 0.5)) + 'px');
+    metrics = {top, step, h: naturalH, n};
+    section.classList.add('deck-on');
+    deck.classList.add('deck-ready');
+    stage.removeAttribute('tabindex');
+    update();
+  }
+
+  addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { ticking = false; update(); });
+  }, {passive:true});
+  addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(measure, 120); });
+  addEventListener('load', measure);
+  reduce.addEventListener?.('change', measure);
+  if (document.fonts?.ready) document.fonts.ready.then(measure).catch(() => {});
+  aboutDeckLayout = measure;
+  measure();
+}
 
 function setMenuOpen(open) {
   const toggle = $('.menu-toggle');
@@ -116,6 +204,7 @@ async function route() {
   if (view === 'admin' && state.user?.role !== 'admin') { location.hash = 'member'; return; }
   document.querySelectorAll('[data-view]').forEach(el => { el.hidden = el.dataset.view !== view; });
   document.body.classList.toggle('join-mode', view === 'join' || view === 'join-done');
+  aboutDeckLayout?.();
   if (view === 'join' && lastView !== 'join') setJoinStep(0, false);
   if (view === 'join-done') $('#join-receipt').textContent = joinReceipt;
   lastView = view;
@@ -345,4 +434,5 @@ document.addEventListener('click', async e => {
 });
 window.addEventListener('hashchange', () => route().catch(e => notice(e.message, true)));
 setupReveals();
+setupAboutDeck();
 refresh().then(route).catch(e => notice(e.message, true));
