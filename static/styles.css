@@ -547,3 +547,24 @@ body.join-mode .page>main{max-width:none;padding:0}
   .about-text{margin:11px 3px 0}
   .about-card-top{margin-bottom:8px}
 }
+
+/* Lush pastel-framed forms: distinct from the page background, with a thick layered border */
+.panel,.journey-card,.narrow.workspace-view form{
+  position:relative;
+  border:4px solid transparent;
+  border-radius:22px;
+  background:linear-gradient(155deg,#fffdfb 0%,#faf5ff 55%,#fff8f2 100%) padding-box,
+             linear-gradient(135deg,#a8ecd9 0%,#cbb4f8 50%,#ffc9b4 100%) border-box;
+  box-shadow:0 5px 0 #d7c6f266,0 20px 44px #4e34601f,0 0 0 6px #ffffff66;
+}
+.panel::before,.journey-card::before,.narrow.workspace-view form::before{
+  content:"";position:absolute;inset:5px;border:1px solid #ffffffd9;border-radius:16px;pointer-events:none;
+}
+.panel{padding:26px}
+.narrow.workspace-view form{padding:24px}
+.panel input:not([type=checkbox]),.panel select,.panel textarea,
+.narrow.workspace-view input:not([type=checkbox]),
+.journey-step input:not([type=checkbox]),.journey-step textarea{background:#fcf9ff}
+@media(max-width:680px){
+  .panel,.narrow.workspace-view form{padding:20px;border-width:3px;box-shadow:0 4px 0 #d7c6f266,0 14px 30px #4e34601f,0 0 0 4px #ffffff66}
+}
