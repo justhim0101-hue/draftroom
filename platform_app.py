@@ -18,6 +18,11 @@ DB = None
 DUMMY_PASSWORD_HASH = None
 KINDS = {"discussion", "announcement", "promotion"}
 CONTENT_TYPES = {"homepage", "learning", "events", "collaboration", "agency"}
+EVENT_SEEDS = [
+    ("Creative Webinar 1.0", "Creative Webinar 1.0 explored “The Future of Creativity: Adapting, Innovation and Thriving in a New Era.” Hosted on Google Meet, the session featured Oluwaferanmi Famawode and Ayodele Balogun, powered by the Global Impact Hub and Design With Vector.", "2025-10-18", "/assets/events/creative-webinar-1.jpeg"),
+    ("Creatives Webinar 2.0", "Creatives Webinar 2.0, themed “From Ideas to Impact,” took place on Google Meet. Balogun Ayodele, Oluwaferanmi Famawode, Ojindamola Tosan Okubajo and Ayodeji Emmanuel Abejide shared practical insights on turning creative ideas into lasting impact.", "2026-02-28", "/assets/events/creatives-webinar-2.jpeg"),
+    ("Creating Without Limits", "Creating Without Limits brought the DraftRoom community together. Convener Balogun Ayodele joined Osunmakinde Oluwanimilo and Oluwaferanmi Famawode for a session on pushing past creative boundaries and building work without limits.", "2026-05-30", "/assets/events/creating-without-limits.jpeg")
+]
 
 
 def now():
@@ -72,13 +77,33 @@ def configure(path):
         );
         CREATE TABLE IF NOT EXISTS portfolios (
           account_id INTEGER PRIMARY KEY, bio TEXT NOT NULL, skills TEXT NOT NULL,
-          link TEXT NOT NULL, projects TEXT NOT NULL, recommended INTEGER NOT NULL DEFAULT 0,
+          link TEXT NOT NULL, avatar_url TEXT NOT NULL DEFAULT '', projects TEXT NOT NULL, recommended INTEGER NOT NULL DEFAULT 0,
           updated TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS content (
           id INTEGER PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL,
           body TEXT NOT NULL, link TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0,
+          event_date TEXT, image_url TEXT NOT NULL DEFAULT '',
           updated TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS password_resets (
+          token TEXT PRIMARY KEY, account_id INTEGER NOT NULL, expires TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mentors (
+          id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+          focus TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS event_sessions (
+          id INTEGER PRIMARY KEY, title TEXT NOT NULL, event_id INTEGER,
+          starts_at TEXT NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('online','in-person')),
+          meeting_url TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mentor_event_attendance (
+          id INTEGER PRIMARY KEY, mentor_id INTEGER NOT NULL REFERENCES mentors(id) ON DELETE CASCADE,
+          session_id INTEGER NOT NULL REFERENCES event_sessions(id) ON DELETE CASCADE,
+          status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned','present','absent')),
+          confirmed_by INTEGER REFERENCES accounts(id) ON DELETE SET NULL, confirmed_at TEXT,
+          UNIQUE(mentor_id,session_id)
         );
         CREATE TABLE IF NOT EXISTS dr_subscribers (
           email TEXT PRIMARY KEY, unsubscribe_token TEXT UNIQUE NOT NULL, source TEXT NOT NULL,
@@ -89,6 +114,17 @@ def configure(path):
           bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at TEXT NOT NULL
         );
         """)
+        portfolio_columns = {row["name"] for row in c.execute("PRAGMA table_info(portfolios)")}
+        if "avatar_url" not in portfolio_columns:
+            c.execute("ALTER TABLE portfolios ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''")
+        content_columns = {row["name"] for row in c.execute("PRAGMA table_info(content)")}
+        if "event_date" not in content_columns:
+            c.execute("ALTER TABLE content ADD COLUMN event_date TEXT")
+        if "image_url" not in content_columns:
+            c.execute("ALTER TABLE content ADD COLUMN image_url TEXT NOT NULL DEFAULT ''")
+        if not c.execute("SELECT 1 FROM content WHERE category='events' LIMIT 1").fetchone():
+            c.executemany("INSERT INTO content (category,title,body,link,published,event_date,image_url,updated) VALUES ('events',?,?, '',1,?,?,?)",
+                          [(title, body, event_date, image_url, now().isoformat()) for title, body, event_date, image_url in EVENT_SEEDS])
         columns = {row["name"] for row in c.execute("PRAGMA table_info(signups)")}
         for name, definition in [
             ("status", "TEXT NOT NULL DEFAULT 'pending'"),
@@ -258,6 +294,10 @@ class PlatformMixin:
                   JOIN accounts a ON a.id=p.author_id WHERE p.status='published' ORDER BY p.id DESC""")]
                 return self.json_reply(200, {"posts": posts, "portfolios": self.portfolio_list(c),
                                              "mine": self.portfolio_list(c, account_id=user["id"])})
+            if path == "/api/attendance":
+                if user["role"] not in ("admin", "attendance_manager"):
+                    return self.json_reply(403, {"message": "Attendance access is required."})
+                return self.json_reply(200, self.attendance_data(c))
             if path == "/api/admin":
                 if user["role"] != "admin":
                     return self.json_reply(403, {"message": "Administrator access required."})
@@ -265,13 +305,30 @@ class PlatformMixin:
                 posts = [dict(r) for r in c.execute("""SELECT p.*,a.name AS author FROM posts p
                   JOIN accounts a ON a.id=p.author_id ORDER BY p.id DESC""")]
                 content = [dict(r) for r in c.execute("SELECT * FROM content ORDER BY id DESC")]
+                mentors = [dict(r) for r in c.execute("SELECT * FROM mentors ORDER BY name")]
+                accounts = [dict(r) for r in c.execute("SELECT id,name,email,role FROM accounts WHERE role IN ('member','attendance_manager') ORDER BY name")]
+                sessions = [dict(r) for r in c.execute("SELECT s.*,c.title AS event_title FROM event_sessions s LEFT JOIN content c ON c.id=s.event_id ORDER BY s.starts_at DESC")]
+                attendance = self.attendance_rows(c)
                 return self.json_reply(200, {"applications": applications, "posts": posts,
                                              "portfolios": self.portfolio_list(c), "content": content,
+                                             "mentors": mentors, "accounts": accounts, "sessions": sessions, "attendance": attendance,
                                              "stats": {"registrations": len(applications),
-                                                       "members": c.execute("SELECT COUNT(*) FROM accounts WHERE role='member'").fetchone()[0],
+                                                       "members": c.execute("SELECT COUNT(*) FROM accounts WHERE role IN ('member','attendance_manager')").fetchone()[0],
                                                        "subscribers": c.execute("SELECT COUNT(*) FROM dr_subscribers WHERE active=1").fetchone()[0]},
                                              "mailReady": mailing.mail_ready()})
         return self.json_reply(404, {"message": "Page not found."})
+
+    @staticmethod
+    def attendance_rows(c):
+        return [dict(r) for r in c.execute("""SELECT a.*,m.name AS mentor_name,m.email AS mentor_email,
+          s.title AS session_title,s.starts_at,s.mode,ac.name AS confirmer_name
+          FROM mentor_event_attendance a JOIN mentors m ON m.id=a.mentor_id
+          JOIN event_sessions s ON s.id=a.session_id LEFT JOIN accounts ac ON ac.id=a.confirmed_by
+          ORDER BY s.starts_at DESC,m.name""")]
+
+    def attendance_data(self, c):
+        sessions = [dict(r) for r in c.execute("SELECT s.*,c.title AS event_title FROM event_sessions s LEFT JOIN content c ON c.id=s.event_id ORDER BY s.starts_at DESC")]
+        return {"sessions": sessions, "attendance": self.attendance_rows(c)}
 
     @staticmethod
     def portfolio_list(c, public=False, account_id=None):
@@ -300,7 +357,7 @@ class PlatformMixin:
             return self.json_reply(415, {"message": "Unsupported content type."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 32768:
+            if not 0 < size <= 750000:
                 raise ValueError()
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
@@ -337,6 +394,39 @@ class PlatformMixin:
                     return self.json_reply(400, {"message": "This unsubscribe link is invalid."})
                 c.execute("UPDATE dr_subscribers SET active=0 WHERE unsubscribe_token=?", (token,))
                 return self.json_reply(200, {"message": "You have been unsubscribed from DraftRoom updates."})
+            if path == "/api/password-reset/request":
+                email = str(data.get("email", "")).strip().lower()
+                retry = self.rate_limited(c, "password-reset", 5, 900, email or self.client_ip())
+                if retry:
+                    return self.rate_reply(retry)
+                if len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+                    return self.json_reply(400, {"message": "Enter a valid email address."})
+                if not mailing.mail_ready() or not self.site_url():
+                    return self.json_reply(503, {"message": "Password reset email is unavailable. Contact a DraftRoom administrator for help."})
+                account = c.execute("SELECT id,name FROM accounts WHERE email=?", (email,)).fetchone()
+                if account:
+                    raw = secrets.token_urlsafe(32)
+                    c.execute("DELETE FROM password_resets WHERE account_id=?", (account["id"],))
+                    c.execute("INSERT INTO password_resets VALUES (?,?,?)",
+                              (digest(raw), account["id"], (now() + timedelta(minutes=30)).isoformat()))
+                    mailing.send_mail(email, "Reset your DraftRoom password",
+                        f"Hello {account['name']},\n\nUse this one-time link within 30 minutes to choose a new password:\n{self.site_url()}/#reset={raw}\n\nIf you did not request this, you can ignore this email.")
+                return self.json_reply(200, {"message": "If an account matches that email, a password reset link has been sent."})
+            if path == "/api/password-reset/complete":
+                retry = self.rate_limited(c, "password-reset-complete", 10, 900)
+                if retry:
+                    return self.rate_reply(retry)
+                raw, password = str(data.get("token", "")), str(data.get("password", ""))
+                if not raw or not 12 <= len(password) <= 128:
+                    return self.json_reply(400, {"message": "Use a reset link and a password between 12 and 128 characters."})
+                reset = c.execute("SELECT account_id FROM password_resets WHERE token=? AND expires>?",
+                                  (digest(raw), now().isoformat())).fetchone()
+                if not reset:
+                    return self.json_reply(400, {"message": "This reset link has expired or was already used. Request a new one."})
+                c.execute("UPDATE accounts SET password=? WHERE id=?", (password_hash(password), reset["account_id"]))
+                c.execute("DELETE FROM password_resets WHERE account_id=?", (reset["account_id"],))
+                c.execute("DELETE FROM sessions WHERE account_id=?", (reset["account_id"],))
+                return self.json_reply(200, {"message": "Password updated. Log in with your new password."})
             if path == "/api/login":
                 email = str(data.get("email", "")).strip().lower()
                 password = str(data.get("password", ""))
@@ -371,6 +461,8 @@ class PlatformMixin:
                 return self.json_reply(401, {"message": "Please log in first."})
             if path.startswith("/api/admin/") and user["role"] != "admin":
                 return self.json_reply(403, {"message": "Administrator access required."})
+            if path.startswith("/api/attendance/") and user["role"] not in ("admin", "attendance_manager"):
+                return self.json_reply(403, {"message": "Attendance access is required."})
             if path == "/api/admin/launch":
                 subject, body = str(data.get("subject", "")).strip(), str(data.get("body", "")).strip()
                 if not subject or len(subject) > 150 or "\n" in subject or "\r" in subject or not body or len(body) > 10000:
@@ -379,6 +471,84 @@ class PlatformMixin:
                 if result.get("unavailable"):
                     return self.json_reply(503, {"message": "Configure email delivery before sending."})
                 return self.json_reply(200, result)
+            if path == "/api/admin/mentor":
+                name, email, focus = (str(data.get(k, "")).strip() for k in ("name", "email", "focus"))
+                email = email.lower()
+                if not 1 <= len(name) <= 100 or len(email) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(focus) > 150:
+                    return self.json_reply(400, {"message": "Enter a valid mentor name, email, and focus area."})
+                if data.get("id"):
+                    c.execute("UPDATE mentors SET name=?,email=?,focus=?,active=? WHERE id=?",
+                              (name,email,focus,1 if data.get("active") is not False else 0,data["id"]))
+                else:
+                    c.execute("INSERT INTO mentors (name,email,focus,created) VALUES (?,?,?,?)",
+                              (name,email,focus,now().isoformat()))
+                return self.json_reply(200, {"message": "Mentor saved."})
+            if path == "/api/admin/session":
+                title, starts, mode = (str(data.get(k, "")).strip() for k in ("title", "starts_at", "mode"))
+                meeting, location_name = str(data.get("meeting_url", "")).strip(), str(data.get("location", "")).strip()
+                try:
+                    valid_start = datetime.fromisoformat(starts).isoformat(timespec="minutes") == starts
+                except ValueError:
+                    valid_start = False
+                if (not 1 <= len(title) <= 150 or not valid_start or mode not in ("online", "in-person")
+                    or not safe_link(meeting) or len(location_name) > 200
+                    or (mode == "online" and not meeting) or (mode == "in-person" and not location_name)):
+                    return self.json_reply(400, {"message": "Enter a session title, valid date and time, and the required meeting link or location."})
+                event_id = data.get("event_id") or None
+                if event_id:
+                    try:
+                        event_id = int(event_id)
+                    except (TypeError, ValueError):
+                        return self.json_reply(400, {"message": "Choose a valid event."})
+                    if not c.execute("SELECT id FROM content WHERE id=? AND category='events'", (event_id,)).fetchone():
+                        return self.json_reply(400, {"message": "Choose a published event."})
+                if data.get("id"):
+                    c.execute("UPDATE event_sessions SET title=?,event_id=?,starts_at=?,mode=?,meeting_url=?,location=? WHERE id=?",
+                              (title,event_id,starts.replace("T"," "),mode,meeting,location_name,data["id"]))
+                    return self.json_reply(200, {"message": "Session updated."})
+                c.execute("INSERT INTO event_sessions (title,event_id,starts_at,mode,meeting_url,location,created) VALUES (?,?,?,?,?,?,?)",
+                          (title,event_id,starts.replace("T"," "),mode,meeting,location_name,now().isoformat()))
+                return self.json_reply(200, {"message": "Session created. Assign mentors to record attendance."})
+            if path == "/api/admin/session/mentors":
+                try:
+                    session_id = int(data.get("session_id", 0))
+                    mentor_ids = sorted({int(value) for value in data.get("mentor_ids", [])})
+                except (TypeError, ValueError):
+                    return self.json_reply(400, {"message": "Choose a valid session and mentors."})
+                if session_id < 1 or not c.execute("SELECT id FROM event_sessions WHERE id=?", (session_id,)).fetchone():
+                    return self.json_reply(400, {"message": "Choose a valid session and mentors."})
+                for mentor_id in mentor_ids:
+                    if not c.execute("SELECT id FROM mentors WHERE id=? AND active=1", (mentor_id,)).fetchone():
+                        return self.json_reply(400, {"message": "A selected mentor is no longer available."})
+                existing = [row[0] for row in c.execute("SELECT mentor_id FROM mentor_event_attendance WHERE session_id=?", (session_id,))]
+                for mentor_id in existing:
+                    if mentor_id not in mentor_ids:
+                        c.execute("DELETE FROM mentor_event_attendance WHERE session_id=? AND mentor_id=?", (session_id,mentor_id))
+                c.executemany("INSERT OR IGNORE INTO mentor_event_attendance (mentor_id,session_id,status) VALUES (?,?,'assigned')",
+                              [(mentor_id,session_id) for mentor_id in mentor_ids])
+                return self.json_reply(200, {"message": "Mentors assigned to the session."})
+            if path == "/api/admin/attendance-access":
+                try:
+                    account_id = int(data.get("account_id", 0))
+                except (TypeError, ValueError):
+                    account_id = 0
+                if account_id < 1:
+                    return self.json_reply(400, {"message": "Choose a member account."})
+                role = "attendance_manager" if data.get("enabled") is True else "member"
+                c.execute("UPDATE accounts SET role=? WHERE id=? AND role IN ('member','attendance_manager')", (role,account_id))
+                return self.json_reply(200, {"message": "Attendance access " + ("granted." if role == "attendance_manager" else "removed.")})
+            if path == "/api/attendance/mark":
+                try:
+                    attendance_id = int(data.get("attendance_id", 0))
+                except (TypeError, ValueError):
+                    attendance_id = 0
+                status = str(data.get("status", ""))
+                if attendance_id < 1 or status not in ("present", "absent", "assigned"):
+                    return self.json_reply(400, {"message": "Choose a valid attendance status."})
+                confirmed_by, confirmed_at = (None,None) if status == "assigned" else (user["id"],now().isoformat())
+                c.execute("UPDATE mentor_event_attendance SET status=?,confirmed_by=?,confirmed_at=? WHERE id=?",
+                          (status,confirmed_by,confirmed_at,attendance_id))
+                return self.json_reply(200, {"message": "Attendance confirmation cleared." if status == "assigned" else "Attendance confirmed and recorded."})
             if path == "/api/admin/application":
                 return self.review_application(c, data)
             if path == "/api/posts":
@@ -397,6 +567,15 @@ class PlatformMixin:
                 return self.json_reply(200, {"message": "Recommendation updated."})
             if path == "/api/admin/content":
                 return self.save_content(c, data)
+            if path == "/api/admin/content/delete":
+                try:
+                    content_id = int(data.get("id", 0))
+                except (TypeError, ValueError):
+                    content_id = 0
+                if content_id < 1:
+                    return self.json_reply(400, {"message": "Select a content item to remove."})
+                c.execute("DELETE FROM content WHERE id=?", (content_id,))
+                return self.json_reply(200, {"message": "Website content removed."})
         return self.json_reply(404, {"message": "Page not found."})
 
     def map_platform_route(self):
@@ -418,22 +597,23 @@ class PlatformMixin:
             or not safe_link(f["portfolio"]) or len(f["reason"]) > 1500
             or len(f["journey"]) > 1500):
             return self.json_reply(400, {"message": "Please complete all required fields."})
+        if d.get("consent") not in (None, True, "on", False, "off", ""):
+            return self.json_reply(400, {"message": "Please check your email preference."})
         stamp = now().isoformat()
         added = c.execute("""INSERT OR IGNORE INTO signups
           (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at,status)
           VALUES (?,?,?,?,?,?,?,?,?,'pending')""",
                   (f["name"], f["email"], f["discipline"], f["phone"], f["portfolio"],
                    f["reason"], f["journey"], stamp, stamp))
-        receipt = ("Application received. If this is a new application, check your email for confirmation."
-                   if mailing.mail_ready() else
-                   "Application received. Email confirmation is currently unavailable.")
+        receipt = "Application received. An administrator will review it and contact you if it is approved."
         if not added.rowcount:
             return self.json_reply(200, {"message": receipt})
-        token = mailing.subscribe(c, f["email"], "waitlist")
-        if token:
-            mailing.send_mail(f["email"], "Your DraftRoom waitlist registration",
-                "Your DraftRoom waitlist registration has been received. We will email you when we launch."
-                + mailing.unsubscribe_line(self.site_url(), token))
+        if d.get("consent") in (True, "on"):
+            token = mailing.subscribe(c, f["email"], "waitlist")
+            if token:
+                mailing.send_mail(f["email"], "Welcome to DraftRoom updates",
+                    "You opted in to DraftRoom launch news. We will send occasional community updates."
+                    + mailing.unsubscribe_line(self.site_url(), token))
         return self.json_reply(200, {"message": receipt})
 
     def review_application(self, c, d):
@@ -489,9 +669,12 @@ class PlatformMixin:
         return self.json_reply(200, {"message": "Post published." if status == "published" else "Submitted for admin review."})
 
     def save_portfolio(self, c, d, user):
-        bio, skills, link = (str(d.get(k, "")).strip() for k in ("bio", "skills", "link"))
+        bio, skills, link, avatar = (str(d.get(k, "")).strip() for k in ("bio", "skills", "link", "avatar_url"))
         projects = d.get("projects", [])
-        if len(bio) > 1500 or len(skills) > 500 or not safe_link(link) or not isinstance(projects, list) or len(projects) > 20:
+        if (len(bio) > 1500 or len(skills) > 500 or not safe_link(link) or len(avatar) > 520000
+            or (avatar and not ((avatar.startswith("/assets/") and ".." not in avatar)
+                or re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+=*", avatar)))
+            or not isinstance(projects, list) or len(projects) > 20):
             return self.json_reply(400, {"message": "Please check your portfolio details."})
         clean = []
         for p in projects:
@@ -501,21 +684,32 @@ class PlatformMixin:
             if not 1 <= len(title) <= 150 or len(description) > 1500 or not safe_link(url):
                 return self.json_reply(400, {"message": "Please check your project details."})
             clean.append({"title": title, "description": description, "url": url})
-        c.execute("""INSERT INTO portfolios (account_id,bio,skills,link,projects,recommended,updated)
-          VALUES (?,?,?,?,?,0,?) ON CONFLICT(account_id) DO UPDATE SET bio=excluded.bio,
-          skills=excluded.skills,link=excluded.link,projects=excluded.projects,recommended=0,updated=excluded.updated""",
-                  (user["id"], bio, skills, link, json.dumps(clean), now().isoformat()))
+        c.execute("""INSERT INTO portfolios (account_id,bio,skills,link,avatar_url,projects,recommended,updated)
+          VALUES (?,?,?,?,?,?,0,?) ON CONFLICT(account_id) DO UPDATE SET bio=excluded.bio,
+          skills=excluded.skills,link=excluded.link,avatar_url=excluded.avatar_url,projects=excluded.projects,recommended=0,updated=excluded.updated""",
+                  (user["id"], bio, skills, link, avatar, json.dumps(clean), now().isoformat()))
         return self.json_reply(200, {"message": "Portfolio saved for members. An admin can recommend it publicly."})
 
     def save_content(self, c, d):
         category, title, body, link = (str(d.get(k, "")).strip() for k in ("category", "title", "body", "link"))
-        if category not in CONTENT_TYPES or not 1 <= len(title) <= 150 or not 1 <= len(body) <= 5000 or not safe_link(link):
+        event_date, image = str(d.get("event_date", "")).strip(), str(d.get("image_url", "")).strip()
+        valid_date = False
+        if category == "events":
+            try:
+                valid_date = datetime.fromisoformat(event_date).date().isoformat() == event_date
+            except ValueError:
+                valid_date = False
+        if (category not in CONTENT_TYPES or not 1 <= len(title) <= 150 or not 1 <= len(body) <= 5000
+            or not safe_link(link) or (category == "events" and (not valid_date or
+               len(image) > 520000 or (image and not ((image.startswith("/assets/") and ".." not in image)
+                   or re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+=*", image)))))):
             return self.json_reply(400, {"message": "Please check the content details."})
         published = 1 if d.get("published") is True else 0
-        values = (category, title, body, link, published, now().isoformat())
+        event_date, image = (event_date, image) if category == "events" else (None, "")
+        values = (category, title, body, link, published, event_date, image, now().isoformat())
         if d.get("id"):
-            c.execute("UPDATE content SET category=?,title=?,body=?,link=?,published=?,updated=? WHERE id=?",
+            c.execute("UPDATE content SET category=?,title=?,body=?,link=?,published=?,event_date=?,image_url=?,updated=? WHERE id=?",
                       (*values, d["id"]))
         else:
-            c.execute("INSERT INTO content (category,title,body,link,published,updated) VALUES (?,?,?,?,?,?)", values)
+            c.execute("INSERT INTO content (category,title,body,link,published,event_date,image_url,updated) VALUES (?,?,?,?,?,?,?,?)", values)
         return self.json_reply(200, {"message": "Website content saved."})

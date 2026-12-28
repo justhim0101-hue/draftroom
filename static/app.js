@@ -3,8 +3,8 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 const link = (url, label) => url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + ' ↗</a>' : '';
 const empty = (text) => '<p class="empty">' + esc(text) + '</p>';
 let state = {user:null, content:[], portfolios:[]};
-let memberData = {}, adminData = {}, memberTab = 'community', adminTab = 'applications';
-let inviteToken = '', unsubscribeToken = '', editContent = null, flashMessage = '';
+let memberData = {}, adminData = {}, attendanceData = {}, memberTab = 'community', adminTab = 'applications';
+let inviteToken = '', unsubscribeToken = '', resetToken = '', editContent = null, editSession = null, flashMessage = '';
 let joinStep = 0, joinReceipt = '', lastView = '';
 let aboutDeckLayout = null;
 
@@ -162,7 +162,10 @@ function setupReveals() {
 }
 function portfolioCard(p) {
   const projects = p.projects || [];
-  return '<article class="tile"><div class="tag">' + esc(p.discipline) + '</div><h3>' + esc(p.name) +
+  const initial = String(p.name || '?').trim().slice(0,1).toUpperCase();
+  const avatar = p.avatar_url ? '<img class="portfolio-avatar" src="' + esc(p.avatar_url) + '" alt="" width="64" height="64" loading="lazy">' :
+    '<span class="portfolio-avatar portfolio-avatar-fallback" aria-hidden="true">' + esc(initial) + '</span>';
+  return '<article class="tile portfolio-tile">' + avatar + '<div class="tag">' + esc(p.discipline) + '</div><h3>' + esc(p.name) +
     '</h3><p>' + esc(p.bio) + '</p><p><strong>Skills</strong> ' + esc(p.skills) + '</p>' +
     projects.map(x => '<div class="project"><strong>' + esc(x.title) + '</strong><p>' + esc(x.description) +
       '</p>' + link(x.url, 'View project') + '</div>').join('') + link(p.link, 'Portfolio link') + '</article>';
@@ -171,10 +174,62 @@ function contentCard(c) {
   return '<article class="tile"><div class="tag">' + esc(c.category) + '</div><h3>' + esc(c.title) +
     '</h3><p>' + esc(c.body) + '</p>' + link(c.link, 'Learn more') + '</article>';
 }
+function eventCard(c) {
+  const date = c.event_date instanceof Date ? c.event_date.toISOString().slice(0,10) : String(c.event_date || '').slice(0,10);
+  const displayDate = date ? new Intl.DateTimeFormat('en-GB', {day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(date + 'T00:00:00Z')) : '';
+  const image = c.image_url ? '<img src="' + esc(c.image_url) + '" alt="Event poster for ' + esc(c.title) + '" loading="lazy" width="828" height="1024">' : '';
+  return '<article class="event-card">' + image + '<div class="event-copy"><time datetime="' + esc(date) + '">' + esc(displayDate) + '</time><h3>' + esc(c.title) + '</h3><p>' + esc(c.body) + '</p>' + link(c.link,'Event details') + '</div></article>';
+}
+function inputDateTime(value) {
+  if (value instanceof Date) return value.toISOString().slice(0,16);
+  return String(value || '').replace(' ','T').slice(0,16);
+}
+async function compressImage(file, maxSide, maxBytes, square = false) {
+  if (!file) return '';
+  if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024)
+    throw new Error('Choose a JPG, PNG, or WebP image smaller than 10 MB.');
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1,maxSide/Math.max(bitmap.width,bitmap.height));
+  const width = Math.max(1,Math.round(bitmap.width*scale)), height = Math.max(1,Math.round(bitmap.height*scale));
+  const canvas = document.createElement('canvas'); canvas.width = square ? maxSide : width; canvas.height = square ? maxSide : height;
+  const ctx = canvas.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  if (square) {
+    const side = Math.min(bitmap.width, bitmap.height), sx = (bitmap.width - side) / 2, sy = (bitmap.height - side) / 2;
+    ctx.drawImage(bitmap,sx,sy,side,side,0,0,maxSide,maxSide);
+  } else ctx.drawImage(bitmap,0,0,width,height);
+  bitmap.close?.();
+  let blob = null;
+  for (const quality of [0.82,0.72,0.62,0.52]) {
+    blob = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',quality));
+    if (blob && blob.size <= maxBytes) break;
+  }
+  if (!blob || blob.size > maxBytes) throw new Error('This image is too large after compression. Choose a smaller image.');
+  return await new Promise((resolve,reject) => {
+    const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error('Could not read that photo.')); reader.readAsDataURL(blob);
+  });
+}
+function renderPublicContent() {
+  const all = state.content || [];
+  const events = all.filter(c => c.category === 'events');
+  const eventGrid = $('#public-events'), eventSection = $('#past-events');
+  if (eventGrid) eventGrid.innerHTML = events.map(eventCard).join('');
+  if (eventSection) eventSection.hidden = events.length === 0;
+  document.querySelectorAll('a[href="#past-events"]').forEach(a => { a.hidden = events.length === 0; });
+  for (const category of ['homepage','learning','collaboration','agency']) {
+    const section = document.querySelector('[data-content-section="' + category + '"]');
+    if (!section) continue;
+    const items = all.filter(c => c.category === category);
+    const grid = section.querySelector('.tiles');
+    if (!grid) continue;
+    grid.innerHTML = items.map(contentCard).join('');
+    section.hidden = items.length === 0;
+  }
+}
 async function refresh() {
   state = await api('bootstrap');
   $('#nav').innerHTML = state.user
-    ? '<a class="nav-dashboard" href="#member">My dashboard</a>' + (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
+    ? (state.user.role === 'attendance_manager' ? '<a class="nav-dashboard" href="#member">My dashboard</a><a class="nav-attendance" href="#attendance">Mentor attendance</a>' : '<a class="nav-dashboard" href="#member">My dashboard</a>') +
+      (state.user.role === 'admin' ? '<a class="nav-admin" href="#admin">Admin</a>' : '') +
       '<button class="text-button nav-logout" data-action="logout">Log out</button>'
     : '<a href="#login">Log in</a><a class="nav-join" href="#join">Apply to join</a>';
   $('.header').classList.toggle('signed-in', Boolean(state.user));
@@ -182,11 +237,10 @@ async function refresh() {
   join.href = state.user ? '#member' : '#join';
   join.innerHTML = state.user ? 'My dashboard <span aria-hidden="true">↗</span>' : 'Apply to join <span aria-hidden="true">↘</span>';
   const portfolios = state.portfolios || [];
-  const content = state.content || [];
-  $('#public-portfolios').innerHTML = portfolios.map(portfolioCard).join('');
-  $('#public-portfolios-section').hidden = portfolios.length === 0;
-  $('#public-content').innerHTML = content.map(contentCard).join('');
-  $('#public-content-section').hidden = content.length === 0;
+  const portfolioGrid = $('#public-portfolios'), portfolioSection = $('#public-portfolios-section');
+  if (portfolioGrid) portfolioGrid.innerHTML = portfolios.map(portfolioCard).join('');
+  if (portfolioSection) portfolioSection.hidden = portfolios.length === 0;
+  renderPublicContent();
 }
 async function route() {
   setMenuOpen(false);
@@ -195,14 +249,18 @@ async function route() {
   const hash = location.hash.slice(1) || 'home';
   inviteToken = hash.startsWith('invite=') ? hash.slice(7) : '';
   unsubscribeToken = hash.startsWith('unsubscribe=') ? hash.slice(12) : '';
+  resetToken = hash.startsWith('reset=') ? hash.slice(6) : '';
   const section = ['about','past-events'].includes(hash) ? hash : '';
   let view = inviteToken ? 'invite' : unsubscribeToken ? 'unsubscribe' : section ? 'home' : hash;
-  if (!['home','join','join-done','login','invite','member','admin','newsletter','unsubscribe'].includes(view)) view = 'home';
+  if (resetToken) view = 'reset-password';
+  if (!['home','join','join-done','login','invite','member','admin','attendance','newsletter','unsubscribe','forgot-password','reset-password'].includes(view)) view = 'home';
+  if (view === 'reset-password' && !resetToken) { location.hash = 'forgot-password'; return; }
   if (view === 'join-done' && !joinReceipt) { location.hash = 'join'; return; }
   if ((view === 'member' || view === 'admin') && !state.user) {
     location.hash = 'login'; return;
   }
-  if (view === 'admin' && state.user?.role !== 'admin') { location.hash = 'member'; return; }
+  if (view === 'admin' && state.user?.role !== 'admin') { location.hash = state.user?.role === 'attendance_manager' ? 'attendance' : 'member'; return; }
+  if (view === 'attendance' && !['admin','attendance_manager'].includes(state.user?.role)) { location.hash = 'member'; return; }
   document.querySelectorAll('[data-view]').forEach(el => { el.hidden = el.dataset.view !== view; });
   document.body.classList.toggle('join-mode', view === 'join' || view === 'join-done');
   aboutDeckLayout?.();
@@ -217,6 +275,7 @@ async function route() {
   else window.scrollTo(0, 0);
   if (view === 'member') await loadMember();
   if (view === 'admin') await loadAdmin();
+  if (view === 'attendance') await loadAttendance();
 }
 async function loadMember() {
   memberData = await api('member');
@@ -246,7 +305,9 @@ function renderMember() {
     panel.innerHTML = '<div class="panel"><h3>My portfolio</h3><p>Saving makes your portfolio visible to members. Public display requires an admin recommendation.</p>' +
       '<form data-form="portfolio"><label>Biography<textarea name="bio" maxlength="1500" rows="4">' + esc(p.bio) +
       '</textarea></label><label>Skills<input name="skills" maxlength="500" value="' + esc(p.skills) +
-      '"></label><label>Portfolio or contact link<input name="link" type="url" value="' + esc(p.link) +
+      '"></label><input type="hidden" name="avatar_url" value="' + esc(p.avatar_url) + '"><label>Profile photo <span class="optional">(optional, JPG, PNG, or WebP up to 10 MB)</span><input name="avatar_file" type="file" accept="image/jpeg,image/png,image/webp"></label>' +
+      (p.avatar_url ? '<img class="profile-photo-preview" data-avatar-preview src="' + esc(p.avatar_url) + '" alt="Current profile photo" width="96" height="96">' : '<div class="profile-photo-preview avatar-placeholder" data-avatar-placeholder aria-hidden="true">' + esc(String(state.user?.name || '?').trim().slice(0,1).toUpperCase()) + '</div>') +
+      '<label>Portfolio or contact link<input name="link" type="url" value="' + esc(p.link) +
       '"></label><div id="projects">' + p.projects.map(projectFields).join('') +
       '</div><button type="button" class="secondary" data-action="add-project">Add project</button><button>Save portfolio</button></form></div>';
   }
@@ -260,6 +321,29 @@ function projectFields(p = {}) {
 async function loadAdmin() {
   adminData = await api('admin');
   renderAdmin();
+}
+async function loadAttendance() {
+  attendanceData = state.user?.role === 'admin' ? {sessions:adminData.sessions || [],attendance:adminData.attendance || []} : await api('attendance');
+  renderAttendance();
+}
+function attendanceRows(rows) {
+  return rows.map(a => '<article class="attendance-row"><div class="attendance-person"><strong>' + esc(a.mentor_name) +
+    '</strong><span>' + esc(a.mentor_email) + '</span></div><div class="attendance-state"><span class="tag">' + esc(a.status) + '</span>' +
+    (a.confirmed_at ? '<small>Confirmed by ' + esc(a.confirmer_name || 'staff') + ' · ' + esc(a.confirmed_at) + '</small>' : '<small>Awaiting confirmation</small>') +
+    '</div><div class="actions"><button type="button" data-action="attendance-mark" data-id="' + a.id + '" data-status="present">Present</button>' +
+    '<button type="button" class="secondary" data-action="attendance-mark" data-id="' + a.id + '" data-status="absent">Absent</button>' +
+    (a.status !== 'assigned' ? '<button type="button" class="secondary" data-action="attendance-mark" data-id="' + a.id + '" data-status="assigned">Clear</button>' : '') +
+    '</div></article>').join('');
+}
+function renderAttendance() {
+  const panel = $('#attendance-panel');
+  if (!attendanceData.sessions?.length) { panel.innerHTML = empty('No sessions have been scheduled yet.'); return; }
+  panel.innerHTML = attendanceData.sessions.map(s => {
+    const rows = attendanceData.attendance.filter(a => Number(a.session_id) === Number(s.id));
+    return '<section class="attendance-session"><div class="attendance-session-heading"><div><div class="eyebrow">' + esc(s.mode) + (s.event_title ? ' · ' + esc(s.event_title) : '') +
+      '</div><h3>' + esc(s.title) + '</h3><p>' + esc(s.starts_at) + (s.mode === 'in-person' && s.location ? ' · ' + esc(s.location) : '') + '</p></div>' + (s.mode === 'online' && s.meeting_url ? link(s.meeting_url,'Open meeting') : '') +
+      '</div><div class="attendance-list">' + (rows.length ? attendanceRows(rows) : empty('No mentors are assigned to this session yet.')) + '</div></section>';
+  }).join('');
 }
 function renderAdmin() {
   const stats = adminData.stats || {};
@@ -298,18 +382,45 @@ function renderAdmin() {
   } else if (adminTab === 'content') {
     const c = editContent || {};
     panel.innerHTML = '<div class="panel"><h3>' + (c.id ? 'Edit website content' : 'Add website content') + '</h3>' +
-      '<form data-form="content"><label>Category<select name="category">' +
+      '<form data-form="content"><label>Category<select name="category" data-content-category>' +
       ['homepage','learning','events','collaboration','agency'].map(x => '<option' + (c.category === x ? ' selected' : '') +
         '>' + x + '</option>').join('') + '</select></label><label>Title<input name="title" maxlength="150" required value="' +
       esc(c.title) + '"></label><label>Body<textarea name="body" maxlength="5000" rows="4" required>' + esc(c.body) +
       '</textarea></label><label>Link (optional)<input name="link" type="url" value="' + esc(c.link) +
-      '"></label><label class="consent"><input type="checkbox" name="published"' + (c.published ? ' checked' : '') +
+      '"></label><div class="event-fields" data-event-fields' + (c.category === 'events' ? '' : ' hidden') +
+      '><label>Event date<input name="event_date" type="date" value="' + esc(c.event_date) + '"' + (c.category === 'events' ? ' required' : '') +
+      '></label><input type="hidden" name="image_url" value="' + esc(c.image_url) + '"><label>Event poster <span class="optional">(optional, JPG, PNG, or WebP up to 10 MB)</span><input name="event_image_file" type="file" accept="image/jpeg,image/png,image/webp"></label>' +
+      (c.image_url ? '<img class="event-image-preview" data-event-image-preview src="' + esc(c.image_url) + '" alt="Current event poster preview" width="160" height="200">' : '') +
+      '</div><label class="consent"><input type="checkbox" name="published"' + (c.published ? ' checked' : '') +
       '><span>Publish on the public homepage</span></label><button>Save content</button>' +
       (c.id ? '<button type="button" class="secondary" data-action="cancel-edit">Cancel edit</button>' : '') + '</form></div>' +
       '<div class="tiles">' + (adminData.content.map(x => '<article class="tile"><div class="tag">' +
       esc(x.category + (x.published ? ' · Published' : ' · Draft')) + '</div><h3>' + esc(x.title) +
-      '</h3><p>' + esc(x.body) + '</p><button class="secondary" data-action="edit-content" data-id="' + x.id +
-      '">Edit</button></article>').join('') || empty('No content added yet.')) + '</div>';
+      '</h3><p>' + esc(x.body) + '</p>' + (x.event_date ? '<p><strong>Event date</strong> ' + esc(x.event_date) + '</p>' : '') +
+      '<div class="actions"><button class="secondary" data-action="edit-content" data-id="' + x.id +
+      '">Edit</button><button class="danger-button" data-action="delete-content" data-id="' + x.id +
+      '">Remove</button></div></article>').join('') || empty('No content added yet.')) + '</div>';
+  } else if (adminTab === 'attendance') {
+    const activeMentors = adminData.mentors.filter(m => m.active);
+    const sessions = adminData.sessions || [];
+    const events = adminData.content.filter(c => c.category === 'events');
+    const members = adminData.accounts || [];
+    const managers = members.filter(a => a.role === 'attendance_manager');
+    const currentSession = editSession || {};
+    panel.innerHTML = '<div class="attendance-admin-grid"><div class="panel"><h3>Add a mentor</h3><form data-form="mentor"><label>Name<input name="name" maxlength="100" required></label><label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" required></label><label>Creative focus<input name="focus" maxlength="150" placeholder="e.g. Film and photography" autocomplete="off"></label><button>Add mentor</button></form></div>' +
+      '<div class="panel"><h3>' + (currentSession.id ? 'Edit a session' : 'Create a session') + '</h3><form data-form="session"><label>Session title<input name="title" maxlength="150" required value="' + esc(currentSession.title) + '"></label><label>Related event <span class="optional">(optional)</span><select name="event_id"><option value="">No linked event</option>' +
+      events.map(x => '<option value="' + x.id + '"' + (Number(currentSession.event_id) === Number(x.id) ? ' selected' : '') + '>' + esc(x.title) + '</option>').join('') + '</select></label><label>Date and time<input name="starts_at" type="datetime-local" value="' + esc(inputDateTime(currentSession.starts_at)) + '" required></label><label>Session format<select name="mode" data-session-mode><option value="online"' + (currentSession.mode !== 'in-person' ? ' selected' : '') + '>Online</option><option value="in-person"' + (currentSession.mode === 'in-person' ? ' selected' : '') + '>In person</option></select></label><div data-meeting-fields' + (currentSession.mode === 'in-person' ? ' hidden' : '') + '><label>Meeting link<input name="meeting_url" type="url" placeholder="https://" value="' + esc(currentSession.meeting_url) + '"' + (currentSession.mode === 'in-person' ? '' : ' required') + '></label></div><div data-location-fields' + (currentSession.mode === 'in-person' ? '' : ' hidden') + '><label>Location<input name="location" maxlength="200" autocomplete="off" value="' + esc(currentSession.location) + '"' + (currentSession.mode === 'in-person' ? ' required' : '') + '></label></div><button>' + (currentSession.id ? 'Save session' : 'Create session') + '</button>' + (currentSession.id ? '<button type="button" class="secondary" data-action="cancel-session-edit">Cancel edit</button>' : '') + '</form></div></div>' +
+      '<div class="panel"><h3>Attendance access</h3><p>Grant an existing active member permission to confirm mentor attendance.</p><form data-form="attendance-access"><label>Member<select name="account_id" required><option value="">Choose a member</option>' +
+      members.map(a => '<option value="' + a.id + '">' + esc(a.name + ' · ' + a.email + (a.role === 'attendance_manager' ? ' · has access' : '')) + '</option>').join('') +
+      '</select></label><div class="actions"><button name="enabled" value="true">Grant access</button><button type="button" class="secondary" data-action="revoke-attendance-access">Remove access</button></div></form>' +
+      (managers.length ? '<p class="access-list"><strong>Current checkers</strong> ' + managers.map(a => esc(a.name)).join(', ') + '</p>' : '') + '</div>' +
+      '<div class="panel"><h3>Mentor list</h3>' + (adminData.mentors.length ? '<div class="stack">' + adminData.mentors.map(m => '<article class="mentor-row"><div><strong>' + esc(m.name) + '</strong><span>' + esc(m.email) + (m.focus ? ' · ' + esc(m.focus) : '') + '</span></div><span class="tag">' + (m.active ? 'Active' : 'Inactive') + '</span><button type="button" class="secondary" data-action="toggle-mentor" data-id="' + m.id + '" data-active="' + (m.active ? '0' : '1') + '">' + (m.active ? 'Deactivate' : 'Reactivate') + '</button></article>').join('') + '</div>' : empty('Add mentors before creating assignments.')) + '</div>' +
+      '<div class="panel"><h3>Sessions and mentor assignments</h3>' + (sessions.length ? '<div class="stack">' + sessions.map(s => {
+        const assigned = (adminData.attendance || []).filter(a => Number(a.session_id) === Number(s.id));
+        return '<article class="tile session-admin-card"><div class="tag">' + esc(s.mode) + '</div><h3>' + esc(s.title) + '</h3><p>' + esc(s.starts_at) + (s.event_title ? ' · ' + esc(s.event_title) : '') + '</p><button type="button" class="secondary" data-action="edit-session" data-id="' + s.id + '">Edit session</button><form data-form="assign-mentors" data-session-id="' + s.id + '"><fieldset><legend>Assign mentors</legend>' +
+          (activeMentors.map(m => '<label class="mentor-choice"><input type="checkbox" name="mentor_id" value="' + m.id + '"' + (assigned.some(a => Number(a.mentor_id) === Number(m.id)) ? ' checked' : '') + '><span>' + esc(m.name) + '</span></label>').join('') || '<p class="empty">Add an active mentor first.</p>') +
+          '<button' + (activeMentors.length ? '' : ' disabled') + '>Save mentor assignments</button></form><div class="attendance-list">' + (assigned.length ? attendanceRows(assigned) : empty('No attendance records yet.')) + '</div></article>';
+      }).join('') + '</div>' : empty('Create a session to start assigning mentors.')) + '</div>';
   } else {
     panel.innerHTML = '<div class="panel"><h3>Launch newsletter</h3><p>Send one launch announcement to active subscribers. Each recipient is sent the announcement once.</p>' +
       (adminData.mailReady ? '' : '<p class="empty">Email delivery is not configured. Set up the email provider before sending.</p>') +
@@ -356,6 +467,12 @@ document.addEventListener('submit', async e => {
       }
       case 'login':
         result = await api('login', data); await refresh(); location.hash = state.user.role === 'admin' ? 'admin' : 'member'; break;
+      case 'password-reset-request':
+        result = await api('password-reset/request', data); form.reset(); break;
+      case 'password-reset':
+        if (data.password !== data.confirm) throw new Error('Passwords do not match.');
+        result = await api('password-reset/complete', {token:resetToken,password:data.password});
+        form.reset(); location.hash = 'login'; break;
       case 'invite':
         if (data.password !== data.confirm) throw new Error('Passwords do not match.');
         result = await api('invite/accept', {token:inviteToken,password:data.password});
@@ -363,6 +480,8 @@ document.addEventListener('submit', async e => {
       case 'post':
         result = await api('posts', data); await loadMember(); break;
       case 'portfolio':
+        data.avatar_url = await compressImage(form.elements.avatar_file.files[0],512,300000,true) || data.avatar_url || '';
+        delete data.avatar_file;
         data.projects = [...form.querySelectorAll('.project-fields')].map(el => ({
           title:el.querySelector('[name="project-title"]').value,
           description:el.querySelector('[name="project-description"]').value,
@@ -371,7 +490,21 @@ document.addEventListener('submit', async e => {
         result = await api('portfolio', data); await loadMember(); break;
       case 'content':
         data.published = data.published === 'on'; if (editContent) data.id = editContent.id;
+        data.image_url = await compressImage(form.elements.event_image_file.files[0],1280,360000,false) || data.image_url || '';
+        delete data.event_image_file;
+        if (data.category !== 'events') { data.event_date = ''; data.image_url = ''; }
         result = await api('admin/content', data); editContent = null; await loadAdmin(); await refresh(); break;
+      case 'mentor':
+        result = await api('admin/mentor', data); await loadAdmin(); break;
+      case 'session':
+        if (editSession) data.id = editSession.id;
+        result = await api('admin/session', data); editSession = null; await loadAdmin(); break;
+      case 'assign-mentors':
+        data.session_id = form.dataset.sessionId;
+        data.mentor_ids = [...form.querySelectorAll('[name="mentor_id"]:checked')].map(input => input.value);
+        result = await api('admin/session/mentors', data); await loadAdmin(); break;
+      case 'attendance-access':
+        result = await api('admin/attendance-access', {account_id:data.account_id,enabled:data.enabled === 'true'}); await loadAdmin(); break;
     }
     if (result && form.dataset.form !== 'join') notice(result.message);
   } catch (error) {
@@ -387,6 +520,35 @@ document.addEventListener('input', e => {
     b.classList.toggle('selected', selected);
     b.setAttribute('aria-pressed', String(selected));
   });
+});
+document.addEventListener('change', e => {
+  if (e.target.matches('[data-content-category]')) {
+    const form = e.target.closest('form'), isEvent = e.target.value === 'events';
+    const fields = form.querySelector('[data-event-fields]');
+    fields.hidden = !isEvent;
+    form.elements.event_date.required = isEvent;
+  }
+  if (e.target.matches('[data-session-mode]')) {
+    const form = e.target.closest('form'), online = e.target.value === 'online';
+    form.querySelector('[data-meeting-fields]').hidden = !online;
+    form.querySelector('[data-location-fields]').hidden = online;
+    form.elements.meeting_url.required = online;
+    form.elements.location.required = !online;
+  }
+  if (e.target.matches('[name="avatar_file"], [name="event_image_file"]') && e.target.files[0]) {
+    const file = e.target.files[0];
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      e.target.value = ''; notice('Choose a JPG, PNG, or WebP image smaller than 10 MB.', true); return;
+    }
+    const isAvatar = e.target.name === 'avatar_file';
+    const preview = e.target.form.querySelector(isAvatar ? '[data-avatar-preview], [data-avatar-placeholder]' : '[data-event-image-preview]');
+    if (preview) {
+      const image = document.createElement('img'); image.className = isAvatar ? 'profile-photo-preview' : 'event-image-preview';
+      image.dataset[isAvatar ? 'avatarPreview' : 'eventImagePreview'] = '';
+      image.alt = isAvatar ? 'Selected profile photo preview' : 'Selected event poster preview';
+      image.width = isAvatar ? 96 : 160; image.height = isAvatar ? 96 : 200; image.src = URL.createObjectURL(file); preview.replaceWith(image);
+    }
+  }
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('.header').classList.contains('menu-open')) {
@@ -407,7 +569,7 @@ document.addEventListener('click', async e => {
   const tab = e.target.closest('[data-tab]');
   if (tab) {
     if (tab.closest('#member-tabs')) { memberTab = tab.dataset.tab; renderMember(); }
-    else { adminTab = tab.dataset.tab; editContent = null; renderAdmin(); }
+    else { adminTab = tab.dataset.tab; editContent = null; editSession = null; renderAdmin(); }
     notice(''); return;
   }
   const b = e.target.closest('[data-action]');
@@ -422,11 +584,30 @@ document.addEventListener('click', async e => {
     if (action === 'remove-project') { b.closest('fieldset').remove(); return; }
     if (action === 'edit-content') { editContent = adminData.content.find(c => c.id === id); renderAdmin(); return; }
     if (action === 'cancel-edit') { editContent = null; renderAdmin(); return; }
+    if (action === 'edit-session') { editSession = adminData.sessions.find(s => Number(s.id) === id); adminTab = 'attendance'; renderAdmin(); return; }
+    if (action === 'cancel-session-edit') { editSession = null; renderAdmin(); return; }
+    if (action === 'delete-content') {
+      if (!window.confirm('Remove this content from DraftRoom? This cannot be undone.')) return;
+      result = await api('admin/content/delete', {id});
+      if (editContent?.id === id) editContent = null;
+    }
+    if (action === 'attendance-mark') result = await api('attendance/mark', {attendance_id:id,status:b.dataset.status});
+    if (action === 'toggle-mentor') {
+      const mentor = adminData.mentors.find(m => Number(m.id) === id);
+      if (mentor) result = await api('admin/mentor', {...mentor,active:b.dataset.active === '1'});
+    }
+    if (action === 'revoke-attendance-access') {
+      const accountId = Number(b.form.elements.account_id.value);
+      if (!accountId) throw new Error('Choose a member first.');
+      result = await api('admin/attendance-access', {account_id:accountId,enabled:false});
+    }
     if (action === 'approve' || action === 'reject') result = await api('admin/application', {id,status:action === 'approve' ? 'approved' : 'rejected'});
     if (['publish-post','reject-post','hide-post'].includes(action)) result = await api('admin/post', {id,status:action === 'publish-post' ? 'published' : action === 'reject-post' ? 'rejected' : 'hidden'});
     if (action === 'recommend') result = await api('admin/portfolio', {account_id:id,recommended:b.dataset.value === '1'});
     if (result) {
-      await loadAdmin(); await refresh(); notice(result.message);
+      if (state.user?.role === 'admin') await loadAdmin();
+      else if (state.user?.role === 'attendance_manager') await loadAttendance();
+      await refresh(); notice(result.message);
       if (result.invite_link) {
         const input = document.createElement('input'); input.readOnly = true; input.value = result.invite_link;
         input.setAttribute('aria-label','Invitation link to share privately'); $('#notice').appendChild(input); input.select();

@@ -23,6 +23,10 @@ function linkOK(s) {
   catch { return false; }
 }
 const categories = new Set(['homepage','learning','events','collaboration','agency']);
+function safeImage(value) {
+  return !value || (/^\/assets\/[a-zA-Z0-9_./-]+$/.test(value) && !value.includes('..')) ||
+    (value.length <= 520000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(value));
+}
 let dummyHash = '';
 let schemaReady;
 async function initialize(sql) {
@@ -46,11 +50,37 @@ async function initialize(sql) {
       title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
     sql.query(`CREATE TABLE IF NOT EXISTS dr_portfolios (
       account_id INTEGER PRIMARY KEY, bio TEXT NOT NULL, skills TEXT NOT NULL, link TEXT NOT NULL,
-      projects JSONB NOT NULL DEFAULT '[]', recommended BOOLEAN NOT NULL DEFAULT FALSE,
+      avatar_url TEXT NOT NULL DEFAULT '', projects JSONB NOT NULL DEFAULT '[]', recommended BOOLEAN NOT NULL DEFAULT FALSE,
       updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
     sql.query(`CREATE TABLE IF NOT EXISTS dr_content (
       id SERIAL PRIMARY KEY, category TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-      link TEXT NOT NULL, published BOOLEAN NOT NULL DEFAULT FALSE, updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+      link TEXT NOT NULL, published BOOLEAN NOT NULL DEFAULT FALSE, event_date DATE,
+      image_url TEXT NOT NULL DEFAULT '', updated TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`ALTER TABLE dr_portfolios ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''`),
+    sql.query(`ALTER TABLE dr_content ADD COLUMN IF NOT EXISTS event_date DATE, ADD COLUMN IF NOT EXISTS image_url TEXT NOT NULL DEFAULT ''`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_password_resets (
+      token TEXT PRIMARY KEY, account_id INTEGER NOT NULL, expires TIMESTAMPTZ NOT NULL)`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_mentors (
+      id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+      focus TEXT NOT NULL DEFAULT '', active BOOLEAN NOT NULL DEFAULT TRUE, created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_event_sessions (
+      id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, event_id INTEGER,
+      starts_at TIMESTAMP NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('online','in-person')),
+      meeting_url TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_mentor_event_attendance (
+      id BIGSERIAL PRIMARY KEY, mentor_id BIGINT NOT NULL REFERENCES dr_mentors(id) ON DELETE CASCADE,
+      session_id BIGINT NOT NULL REFERENCES dr_event_sessions(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned','present','absent')),
+      confirmed_by INTEGER REFERENCES dr_accounts(id) ON DELETE SET NULL, confirmed_at TIMESTAMPTZ,
+      UNIQUE(mentor_id,session_id))`),
+    sql.query(`INSERT INTO dr_content (category,title,body,link,published,event_date,image_url)
+      SELECT 'events', seed.title, seed.body, '', TRUE, seed.event_date::date, seed.image_url
+      FROM (VALUES
+        ('Creative Webinar 1.0','Creative Webinar 1.0 explored “The Future of Creativity: Adapting, Innovation and Thriving in a New Era.” Hosted on Google Meet, the session featured Oluwaferanmi Famawode and Ayodele Balogun, powered by the Global Impact Hub and Design With Vector.','2025-10-18','/assets/events/creative-webinar-1.jpeg'),
+        ('Creatives Webinar 2.0','Creatives Webinar 2.0, themed “From Ideas to Impact,” took place on Google Meet. Balogun Ayodele, Oluwaferanmi Famawode, Ojindamola Tosan Okubajo and Ayodeji Emmanuel Abejide shared practical insights on turning creative ideas into lasting impact.','2026-02-28','/assets/events/creatives-webinar-2.jpeg'),
+        ('Creating Without Limits','Creating Without Limits brought the DraftRoom community together. Convener Balogun Ayodele joined Osunmakinde Oluwanimilo and Oluwaferanmi Famawode for a session on pushing past creative boundaries and building work without limits.','2026-05-30','/assets/events/creating-without-limits.jpeg')
+      ) AS seed(title,body,event_date,image_url)
+      WHERE NOT EXISTS (SELECT 1 FROM dr_content WHERE category='events')`),
     sql.query(`CREATE TABLE IF NOT EXISTS dr_subscribers (
       email TEXT PRIMARY KEY, unsubscribe_token TEXT UNIQUE NOT NULL, source TEXT NOT NULL,
       active BOOLEAN NOT NULL DEFAULT TRUE, subscribed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -147,17 +177,30 @@ export default async function handler(req, res) {
       if (route === 'admin' && user.role === 'admin') return reply(200,{
         applications:await q('SELECT * FROM draftroom_signups ORDER BY id DESC'),
         posts:await posts(true),portfolios:await portfolios('all'),content:await q('SELECT * FROM dr_content ORDER BY id DESC'),
+        mentors:await q('SELECT * FROM dr_mentors ORDER BY name'),
+        accounts:await q("SELECT id,name,email,role FROM dr_accounts WHERE role IN ('member','attendance_manager') ORDER BY name"),
+        sessions:await q(`SELECT s.*,c.title AS event_title FROM dr_event_sessions s LEFT JOIN dr_content c ON c.id=s.event_id ORDER BY s.starts_at DESC`),
+        attendance:await q(`SELECT a.*,m.name AS mentor_name,m.email AS mentor_email,s.title AS session_title,
+          s.starts_at,s.mode,ac.name AS confirmer_name FROM dr_mentor_event_attendance a
+          JOIN dr_mentors m ON m.id=a.mentor_id JOIN dr_event_sessions s ON s.id=a.session_id
+          LEFT JOIN dr_accounts ac ON ac.id=a.confirmed_by ORDER BY s.starts_at DESC,m.name`),
         stats:(await q(`SELECT (SELECT COUNT(*) FROM draftroom_signups) AS registrations,
-          (SELECT COUNT(*) FROM dr_accounts WHERE role='member') AS members,
+          (SELECT COUNT(*) FROM dr_accounts WHERE role IN ('member','attendance_manager')) AS members,
           (SELECT COUNT(*) FROM dr_subscribers WHERE active=TRUE) AS subscribers`))[0],
         mailReady:mailReady() && Boolean(siteUrl())});
+      if (route === 'attendance' && ['admin','attendance_manager'].includes(user.role)) return reply(200,{
+        sessions:await q(`SELECT s.*,c.title AS event_title FROM dr_event_sessions s LEFT JOIN dr_content c ON c.id=s.event_id ORDER BY s.starts_at DESC`),
+        attendance:await q(`SELECT a.*,m.name AS mentor_name,m.email AS mentor_email,s.title AS session_title,
+          s.starts_at,s.mode,ac.name AS confirmer_name FROM dr_mentor_event_attendance a
+          JOIN dr_mentors m ON m.id=a.mentor_id JOIN dr_event_sessions s ON s.id=a.session_id
+          LEFT JOIN dr_accounts ac ON ac.id=a.confirmed_by ORDER BY s.starts_at DESC,m.name`)});
       return reply(403,{message:'Administrator access required.'});
     }
     if (req.method !== 'POST') return reply(405,{message:'Method not allowed.'});
     if (!sameOrigin(req)) return reply(403,{message:'Request origin is not allowed.'});
     if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers['content-type'] || '')))
       return reply(415,{message:'Unsupported content type.'});
-    if (Number(req.headers['content-length'] || 0) > 32768) return reply(413,{message:'Request is too large.'});
+    if (Number(req.headers['content-length'] || 0) > 750000) return reply(413,{message:'Request is too large.'});
     const d = req.body || {};
     if (route === 'join') {
       if (await limited('join', 10, 600)) return;
@@ -171,13 +214,13 @@ export default async function handler(req, res) {
       const added = await q(`INSERT INTO draftroom_signups (name,email,discipline,phone,portfolio,reason,journey,commitment_at,consent_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,NOW(),NOW()) ON CONFLICT(email) DO NOTHING RETURNING id`,
         [name,email,discipline,phone,portfolio,reason,journey]);
-      const receipt = mailReady()
-        ? 'Application received. If this is a new application, check your email for confirmation.'
-        : 'Application received. Email confirmation is currently unavailable.';
+      const receipt = 'Application received. An administrator will review it and contact you if it is approved.';
       if (!added.length) return reply(200,{message:receipt});
-      const token = await subscribe(q, email, 'waitlist');
-      await sendMail(email, 'Your DraftRoom waitlist registration',
-        'Your DraftRoom waitlist registration has been received. We will email you when we launch.' + (token ? unsubscribeLine(token) : ''));
+      if ([true,'on'].includes(d.consent)) {
+        const token = await subscribe(q, email, 'waitlist');
+        if (token) await sendMail(email, 'Welcome to DraftRoom updates',
+          'You opted in to DraftRoom launch news. We will send occasional community updates.' + unsubscribeLine(token));
+      }
       return reply(200,{message:receipt});
     }
     if (route === 'newsletter/subscribe') {
@@ -198,6 +241,35 @@ export default async function handler(req, res) {
       if (!token) return reply(400,{message:'This unsubscribe link is invalid.'});
       await q('UPDATE dr_subscribers SET active=FALSE WHERE unsubscribe_token=$1',[token]);
       return reply(200,{message:'You have been unsubscribed from DraftRoom updates.'});
+    }
+    if (route === 'password-reset/request') {
+      const email=text(d.email).toLowerCase();
+      if (await limited('password-reset', 5, 900, email || clientIp(req))) return;
+      if (!emailOK(email)) return reply(400,{message:'Enter a valid email address.'});
+      if (!mailReady() || !siteUrl()) return reply(503,{message:'Password reset email is unavailable. Contact a DraftRoom administrator for help.'});
+      const account=(await q('SELECT id,name FROM dr_accounts WHERE email=$1',[email]))[0];
+      if (account) {
+        const raw=randomBytes(32).toString('base64url');
+        await sql.transaction([
+          sql.query('DELETE FROM dr_password_resets WHERE account_id=$1',[account.id]),
+          sql.query("INSERT INTO dr_password_resets (token,account_id,expires) VALUES ($1,$2,NOW()+INTERVAL '30 minutes')",[hash(raw),account.id])
+        ]);
+        await sendMail(email,'Reset your DraftRoom password',`Hello ${account.name},\n\nUse this one-time link within 30 minutes to choose a new password:\n${siteUrl()}/#reset=${raw}\n\nIf you did not request this, you can ignore this email.`);
+      }
+      return reply(200,{message:'If an account matches that email, a password reset link has been sent.'});
+    }
+    if (route === 'password-reset/complete') {
+      if (await limited('password-reset-complete', 10, 900)) return;
+      const raw=text(d.token), password=text(d.password);
+      if (!raw || password.length<12 || password.length>128) return reply(400,{message:'Use a reset link and a password between 12 and 128 characters.'});
+      const reset=(await q('SELECT account_id FROM dr_password_resets WHERE token=$1 AND expires>NOW()',[hash(raw)]))[0];
+      if (!reset) return reply(400,{message:'This reset link has expired or was already used. Request a new one.'});
+      await sql.transaction([
+        sql.query('UPDATE dr_accounts SET password=$1 WHERE id=$2',[passwordHash(password),reset.account_id]),
+        sql.query('DELETE FROM dr_password_resets WHERE account_id=$1',[reset.account_id]),
+        sql.query('DELETE FROM dr_sessions WHERE account_id=$1',[reset.account_id])
+      ]);
+      return reply(200,{message:'Password updated. Log in with your new password.'});
     }
     if (route === 'login') {
       const email=text(d.email).toLowerCase(), password=text(d.password);
@@ -239,6 +311,7 @@ export default async function handler(req, res) {
     }
     if (!user) return reply(401,{message:'Please log in first.'});
     if (route.startsWith('admin/') && user.role !== 'admin') return reply(403,{message:'Administrator access required.'});
+    if (route.startsWith('attendance/') && !['admin','attendance_manager'].includes(user.role)) return reply(403,{message:'Attendance access is required.'});
     if (route === 'admin/launch') {
       const subject=text(d.subject), body=text(d.body);
       if (!subject || subject.length>150 || /[\r\n]/.test(subject) || !body || body.length>10000)
@@ -246,6 +319,57 @@ export default async function handler(req, res) {
       const result=await sendLaunchBatch(q, subject, body);
       if (result.unavailable) return reply(503,{message:'Configure email delivery and APP_BASE_URL before sending.'});
       return reply(200,result);
+    }
+    if (route === 'admin/mentor') {
+      const name=text(d.name),email=text(d.email).toLowerCase(),focus=text(d.focus);
+      if (!name || name.length>100 || !emailOK(email) || focus.length>150) return reply(400,{message:'Enter a valid mentor name, email, and focus area.'});
+      if (d.id) await q('UPDATE dr_mentors SET name=$1,email=$2,focus=$3,active=$4 WHERE id=$5',[name,email,focus,d.active!==false,d.id]);
+      else await q('INSERT INTO dr_mentors (name,email,focus) VALUES ($1,$2,$3)',[name,email,focus]);
+      return reply(200,{message:'Mentor saved.'});
+    }
+    if (route === 'admin/session') {
+      const title=text(d.title),starts=text(d.starts_at),mode=text(d.mode),meeting=text(d.meeting_url),locationName=text(d.location);
+      const eventId=d.event_id?Number(d.event_id):null;
+      if (!title || title.length>150 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(starts) || !['online','in-person'].includes(mode) ||
+          !linkOK(meeting) || locationName.length>200 || (mode==='online' && !meeting) || (mode==='in-person' && !locationName))
+        return reply(400,{message:'Enter a session title, valid date and time, and the required meeting link or location.'});
+      if (eventId && (!Number.isInteger(eventId) || !(await q("SELECT id FROM dr_content WHERE id=$1 AND category='events'",[eventId])).length))
+        return reply(400,{message:'Choose a valid event.'});
+      if (d.id) {
+        await q('UPDATE dr_event_sessions SET title=$1,event_id=$2,starts_at=$3,mode=$4,meeting_url=$5,location=$6 WHERE id=$7',
+          [title,eventId,starts.replace('T',' '),mode,meeting,locationName,d.id]);
+        return reply(200,{message:'Session updated.'});
+      }
+      await q('INSERT INTO dr_event_sessions (title,event_id,starts_at,mode,meeting_url,location) VALUES ($1,$2,$3,$4,$5,$6)',
+        [title,eventId,starts.replace('T',' '),mode,meeting,locationName]);
+      return reply(200,{message:'Session created. Assign mentors to record attendance.'});
+    }
+    if (route === 'admin/session/mentors') {
+      const sessionId=Number(d.session_id),ids=Array.isArray(d.mentor_ids)?[...new Set(d.mentor_ids.map(Number))]:[];
+      if (!Number.isInteger(sessionId) || sessionId<1 || ids.some(id=>!Number.isInteger(id)||id<1)) return reply(400,{message:'Choose a valid session and mentors.'});
+      const sessionExists=(await q('SELECT id FROM dr_event_sessions WHERE id=$1',[sessionId])).length>0;
+      const validMentors=(await q('SELECT id FROM dr_mentors WHERE active=TRUE AND id=ANY($1::bigint[])',[ids])).map(x=>Number(x.id));
+      if (!sessionExists || validMentors.length!==ids.length) return reply(400,{message:'A selected session or mentor is no longer available.'});
+      await sql.transaction([
+        sql.query('DELETE FROM dr_mentor_event_attendance WHERE session_id=$1 AND mentor_id <> ALL($2::bigint[])',[sessionId,ids]),
+        ...ids.map(id=>sql.query("INSERT INTO dr_mentor_event_attendance (mentor_id,session_id,status) VALUES ($1,$2,'assigned') ON CONFLICT (mentor_id,session_id) DO NOTHING",[id,sessionId]))
+      ]);
+      return reply(200,{message:'Mentors assigned to the session.'});
+    }
+    if (route === 'admin/attendance-access') {
+      const accountId=Number(d.account_id),enabled=d.enabled===true;
+      if (!Number.isInteger(accountId)||accountId<1) return reply(400,{message:'Choose a member account.'});
+      if (enabled) await q("UPDATE dr_accounts SET role='attendance_manager' WHERE id=$1 AND role='member'",[accountId]);
+      else await q("UPDATE dr_accounts SET role='member' WHERE id=$1 AND role='attendance_manager'",[accountId]);
+      return reply(200,{message:enabled?'Attendance access granted.':'Attendance access removed.'});
+    }
+    if (route === 'attendance/mark') {
+      const attendanceId=Number(d.attendance_id),status=text(d.status);
+      if (!Number.isInteger(attendanceId)||attendanceId<1||!['present','absent','assigned'].includes(status)) return reply(400,{message:'Choose a valid attendance status.'});
+      await q(`UPDATE dr_mentor_event_attendance SET status=$1,
+        confirmed_by=CASE WHEN $1='assigned' THEN NULL ELSE $2 END,
+        confirmed_at=CASE WHEN $1='assigned' THEN NULL ELSE NOW() END WHERE id=$3`,[status,user.id,attendanceId]);
+      return reply(200,{message:status==='assigned'?'Attendance confirmation cleared.':'Attendance confirmed and recorded.'});
     }
     if (route === 'admin/application') {
       const row=(await q('SELECT * FROM draftroom_signups WHERE id=$1',[d.id]))[0];
@@ -281,15 +405,15 @@ export default async function handler(req, res) {
       return reply(200,{message:'Post reviewed.'});
     }
     if (route === 'portfolio') {
-      const bio=text(d.bio),skills=text(d.skills),link=text(d.link),projects=d.projects || [];
-      if (bio.length>1500 || skills.length>500 || !linkOK(link) || !Array.isArray(projects) || projects.length>20)
+      const bio=text(d.bio),skills=text(d.skills),link=text(d.link),avatar=text(d.avatar_url),projects=d.projects || [];
+      if (bio.length>1500 || skills.length>500 || !linkOK(link) || !safeImage(avatar) || !Array.isArray(projects) || projects.length>20)
         return reply(400,{message:'Please check your portfolio details.'});
       const clean=projects.map(p=>({title:text(p.title),description:text(p.description),url:text(p.url)}));
       if (clean.some(p=>!p.title || p.title.length>150 || p.description.length>1500 || !linkOK(p.url)))
         return reply(400,{message:'Please check your project details.'});
-      await q(`INSERT INTO dr_portfolios (account_id,bio,skills,link,projects) VALUES ($1,$2,$3,$4,$5::jsonb)
-        ON CONFLICT(account_id) DO UPDATE SET bio=EXCLUDED.bio,skills=EXCLUDED.skills,link=EXCLUDED.link,
-        projects=EXCLUDED.projects,recommended=FALSE,updated=NOW()`,[user.id,bio,skills,link,JSON.stringify(clean)]);
+      await q(`INSERT INTO dr_portfolios (account_id,bio,skills,link,avatar_url,projects) VALUES ($1,$2,$3,$4,$5,$6::jsonb)
+        ON CONFLICT(account_id) DO UPDATE SET bio=EXCLUDED.bio,skills=EXCLUDED.skills,link=EXCLUDED.link,avatar_url=EXCLUDED.avatar_url,
+        projects=EXCLUDED.projects,recommended=FALSE,updated=NOW()`,[user.id,bio,skills,link,avatar,JSON.stringify(clean)]);
       return reply(200,{message:'Portfolio saved for members. An admin can recommend it publicly.'});
     }
     if (route === 'admin/portfolio') {
@@ -297,14 +421,24 @@ export default async function handler(req, res) {
       return reply(200,{message:'Recommendation updated.'});
     }
     if (route === 'admin/content') {
-      const category=text(d.category),title=text(d.title),body=text(d.body),link=text(d.link),published=d.published===true;
-      if (!categories.has(category) || !title || title.length>150 || !body || body.length>5000 || !linkOK(link))
+      const category=text(d.category),title=text(d.title),body=text(d.body),link=text(d.link),image=text(d.image_url),date=text(d.event_date),published=d.published===true;
+      const parsedDate=date?new Date(date+'T00:00:00.000Z'):null;
+      const validDate=!date || (/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(parsedDate.getTime()) && parsedDate.toISOString().slice(0,10)===date);
+      if (!categories.has(category) || !title || title.length>150 || !body || body.length>5000 || !linkOK(link) ||
+          !safeImage(image) || !validDate || (category==='events' && !date))
         return reply(400,{message:'Please check the content details.'});
-      if (d.id) await q('UPDATE dr_content SET category=$1,title=$2,body=$3,link=$4,published=$5,updated=NOW() WHERE id=$6',
-        [category,title,body,link,published,d.id]);
-      else await q('INSERT INTO dr_content (category,title,body,link,published) VALUES ($1,$2,$3,$4,$5)',
-        [category,title,body,link,published]);
+      const eventDate=category==='events'?date:null, imageUrl=category==='events'?image:'';
+      if (d.id) await q('UPDATE dr_content SET category=$1,title=$2,body=$3,link=$4,published=$5,event_date=$6,image_url=$7,updated=NOW() WHERE id=$8',
+        [category,title,body,link,published,eventDate,imageUrl,d.id]);
+      else await q('INSERT INTO dr_content (category,title,body,link,published,event_date,image_url) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [category,title,body,link,published,eventDate,imageUrl]);
       return reply(200,{message:'Website content saved.'});
+    }
+    if (route === 'admin/content/delete') {
+      const id=Number(d.id);
+      if (!Number.isInteger(id) || id<1) return reply(400,{message:'Select a content item to remove.'});
+      await q('DELETE FROM dr_content WHERE id=$1',[id]);
+      return reply(200,{message:'Website content removed.'});
     }
     return reply(404,{message:'Page not found.'});
   } catch (error) {
