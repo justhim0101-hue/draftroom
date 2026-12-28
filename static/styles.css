@@ -437,10 +437,12 @@ body.join-mode .header{display:none}
 .hero-index{display:flex;align-items:center;gap:10px;margin-top:clamp(26px,4vw,58px);color:#72677e;font:700 10px/1.3 Helvetica,Arial,sans-serif;letter-spacing:.11em;white-space:nowrap}
 .value-prop{margin:12px 0 0;font-size:14px;line-height:1.5;color:var(--muted)}
 .index-line{height:1px;flex:1;max-width:70px;background:#c9bdd5}
-.art{min-height:clamp(320px,34vw,510px);aspect-ratio:1.12;display:grid;place-items:center;background:transparent;border:0;border-radius:0;box-shadow:none}
+.hero{isolation:isolate}
+.hero .intro{position:relative;z-index:1}
+.art{position:absolute;inset:0 0 0 50%;width:auto;z-index:0;display:grid;place-items:center;min-height:0;aspect-ratio:auto;background:transparent;border:0;border-radius:0;box-shadow:none;pointer-events:none}
 .art::before,.art::after{display:none}
 .art-logo{display:grid;place-items:center;width:100%;height:100%}
-.art-logo img{display:block;width:clamp(200px,26vw,360px);height:auto}
+.art-logo img{display:block;width:clamp(220px,26vw,360px);height:auto;opacity:.85}
 .public-section{padding-block:clamp(28px,4vw,60px);border-top:1px solid #d8cfdf}
 .section-heading h2{font-family:'Host Grotesk',Helvetica,Arial,sans-serif;letter-spacing:-.02em;line-height:1.05;text-wrap:balance}
 .event-card{border-radius:20px;box-shadow:0 5px 0 #e6ddeb,0 12px 24px #4933690b}
@@ -458,13 +460,14 @@ body.join-mode .page>main{max-width:none;padding:0}
 @media(max-width:680px){
   .page>main,.page>footer{padding-inline:max(20px,env(safe-area-inset-left))}
   .header,.header.signed-in,.header:not(.signed-in){padding-inline:max(20px,env(safe-area-inset-left))}
-  .hero{padding:28px 0 34px;gap:22px}
+  .hero{padding:28px 0 56px;gap:0;min-height:72vh;align-content:start}
   .intro h1{font-size:clamp(42px,11vw,72px);margin:16px 0 14px}
   .intro .lead{font-size:16px;margin-bottom:18px}
   .intro .join-link{width:100%;min-height:50px}
   .hero-index{margin-top:18px;font-size:9px}
-  .art{min-height:0;aspect-ratio:1.35;border-radius:20px}
-  .community-photo{width:82%}
+  .art{inset:auto 0 6% auto;width:64%;height:auto}
+  .art-logo{display:block}
+  .art-logo img{width:clamp(150px,44vw,210px);opacity:.35}
 }
 @media(max-width:380px){
   .page>main,.page>footer{padding-inline:max(14px,env(safe-area-inset-left))}
