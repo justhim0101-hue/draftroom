@@ -73,6 +73,20 @@ async function initialize(sql) {
       status TEXT NOT NULL DEFAULT 'assigned' CHECK (status IN ('assigned','present','absent')),
       confirmed_by INTEGER REFERENCES dr_accounts(id) ON DELETE SET NULL, confirmed_at TIMESTAMPTZ,
       UNIQUE(mentor_id,session_id))`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_post_attachments (
+      id BIGSERIAL PRIMARY KEY, post_id INTEGER NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('photo','video','link')),
+      url TEXT NOT NULL, alt_text TEXT NOT NULL DEFAULT '', created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_post_comments (
+      id BIGSERIAL PRIMARY KEY, post_id INTEGER NOT NULL,
+      author_id INTEGER NOT NULL, body TEXT NOT NULL, created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_post_likes (
+      id BIGSERIAL PRIMARY KEY, post_id INTEGER NOT NULL,
+      author_id INTEGER NOT NULL, created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE(post_id, author_id))`),
+    sql.query(`CREATE TABLE IF NOT EXISTS dr_post_shares (
+      id BIGSERIAL PRIMARY KEY, post_id INTEGER NOT NULL,
+      author_id INTEGER NOT NULL, created TIMESTAMPTZ NOT NULL DEFAULT NOW())`),
     sql.query(`INSERT INTO dr_content (category,title,body,link,published,event_date,image_url)
       SELECT 'events', seed.title, seed.body, '', TRUE, seed.event_date::date, seed.image_url
       FROM (VALUES
@@ -162,8 +176,24 @@ export default async function handler(req, res) {
     const portfolios = async (mode, id) => q(`SELECT p.*,a.name,a.discipline FROM dr_portfolios p
       JOIN dr_accounts a ON a.id=p.account_id ` + (mode === 'public' ? 'WHERE p.recommended=TRUE' : mode === 'mine' ? 'WHERE p.account_id=$1' : '') +
       ' ORDER BY p.updated DESC', mode === 'mine' ? [id] : []);
-    const posts = async all => q(`SELECT p.*,a.name AS author FROM dr_posts p JOIN dr_accounts a ON a.id=p.author_id ` +
-      (all ? '' : "WHERE p.status='published' ") + 'ORDER BY p.id DESC');
+    const postExtras = async rows => {
+      if (!rows.length) return rows;
+      const attachments = {}, comments = {};
+      for (const r of await q('SELECT post_id,type,url,alt_text FROM dr_post_attachments ORDER BY id'))
+        (attachments[r.post_id] ||= []).push({type:r.type,url:r.url,alt_text:r.alt_text});
+      for (const r of await q(`SELECT c.post_id,c.author_id,c.body,c.created,a.name AS author_name
+        FROM dr_post_comments c JOIN dr_accounts a ON a.id=c.author_id ORDER BY c.id`))
+        (comments[r.post_id] ||= []).push({author_id:r.author_id,author_name:r.author_name,body:r.body,created:r.created});
+      return rows.map(r => ({...r,attachments:attachments[r.id]||[],comments:comments[r.id]||[],
+        user_liked:Boolean(r.user_liked)}));
+    };
+    const posts = async (all, uid) => postExtras(await q(`SELECT p.*,a.name AS author,
+      (SELECT COUNT(*) FROM dr_post_comments WHERE post_id=p.id) AS comment_count,
+      (SELECT COUNT(*) FROM dr_post_likes WHERE post_id=p.id) AS like_count,
+      (SELECT COUNT(*) FROM dr_post_shares WHERE post_id=p.id) AS share_count,
+      (SELECT COUNT(*) FROM dr_post_likes WHERE post_id=p.id AND author_id=$2) AS user_liked
+      FROM dr_posts p JOIN dr_accounts a ON a.id=p.author_id ` +
+      (all ? '' : "WHERE p.status='published' ") + 'ORDER BY p.id DESC', uid ? [uid] : [null]));
     const session = async id => {
       const t = randomBytes(32).toString('base64url');
       await q("INSERT INTO dr_sessions VALUES ($1,$2,NOW()+INTERVAL '7 days')",[hash(t),id]);
@@ -173,10 +203,10 @@ export default async function handler(req, res) {
       if (route === 'bootstrap') return reply(200,{user:user || null,
         content:await q('SELECT * FROM dr_content WHERE published=TRUE ORDER BY id DESC'), portfolios:await portfolios('public')});
       if (!user) return reply(401,{message:'Please log in first.'});
-      if (route === 'member') return reply(200,{posts:await posts(false),portfolios:await portfolios('all'),mine:await portfolios('mine',user.id)});
+      if (route === 'member') return reply(200,{posts:await posts(false,user.id),portfolios:await portfolios('all'),mine:await portfolios('mine',user.id)});
       if (route === 'admin' && user.role === 'admin') return reply(200,{
         applications:await q('SELECT * FROM draftroom_signups ORDER BY id DESC'),
-        posts:await posts(true),portfolios:await portfolios('all'),content:await q('SELECT * FROM dr_content ORDER BY id DESC'),
+        posts:await posts(true,null),portfolios:await portfolios('all'),content:await q('SELECT * FROM dr_content ORDER BY id DESC'),
         mentors:await q('SELECT * FROM dr_mentors ORDER BY name'),
         accounts:await q("SELECT id,name,email,role FROM dr_accounts WHERE role IN ('member','attendance_manager') ORDER BY name"),
         sessions:await q(`SELECT s.*,c.title AS event_title FROM dr_event_sessions s LEFT JOIN dr_content c ON c.id=s.event_id ORDER BY s.starts_at DESC`),
@@ -396,13 +426,53 @@ export default async function handler(req, res) {
         return reply(400,{message:'Please enter a title and post.'});
       if (kind==='discussion' && /https?:\/\/|\b(upcoming|sponsor\w*|advertis\w*|register now|tickets?)\b/i.test(title+' '+body)) kind='promotion';
       const status=kind==='discussion' || user.role==='admin' ? 'published' : 'pending';
-      await q('INSERT INTO dr_posts (author_id,kind,title,body,status) VALUES ($1,$2,$3,$4,$5)',[user.id,kind,title,body,status]);
-      return reply(200,{message:status==='published'?'Post published.':'Submitted for admin review.'});
+      const result=await q('INSERT INTO dr_posts (author_id,kind,title,body,status) VALUES ($1,$2,$3,$4,$5) RETURNING id',[user.id,kind,title,body,status]);
+      const postId=result[0][0].id;
+      let attachments=d.attachments;
+      if (typeof attachments==='string') { try { attachments=JSON.parse(attachments); } catch { attachments=[]; } }
+      if (!Array.isArray(attachments)) attachments=[];
+      for (const att of attachments.slice(0,8)) {
+        if (!att || typeof att!=='object') continue;
+        const attType=text(att.type), attUrl=text(att.url), attAlt=text(att.alt_text).slice(0,200);
+        const photoOk=attType==='photo' && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/.test(attUrl) && attUrl.length<=520000;
+        const linkOk=(attType==='video'||attType==='link') && linkOK(attUrl);
+        if (photoOk || linkOk) {
+          await q('INSERT INTO dr_post_attachments (post_id,type,url,alt_text) VALUES ($1,$2,$3,$4)',
+            [postId,attType,attUrl,attAlt]);
+        }
+      }
+      return reply(200,{message:status==='published'?'Post published.':'Submitted for admin review.',id:postId});
     }
     if (route === 'admin/post') {
       if (!['published','rejected','hidden'].includes(d.status)) return reply(400,{message:'Invalid decision.'});
       await q("UPDATE dr_posts SET status=$1 WHERE id=$2 AND status IN ('pending','published')",[d.status,d.id]);
       return reply(200,{message:'Post reviewed.'});
+    }
+    if (route === 'posts/comment') {
+      const postId=Number(d.post_id), body=text(d.body);
+      if (!postId || postId<1 || !body || body.length>1000) return reply(400,{message:'Enter a valid comment.'});
+      if (!(await q('SELECT id FROM dr_posts WHERE id=$1',[postId])).length) return reply(400,{message:'Post not found.'});
+      await q('INSERT INTO dr_post_comments (post_id,author_id,body) VALUES ($1,$2,$3)',[postId,user.id,body]);
+      return reply(200,{message:'Comment added.'});
+    }
+    if (route === 'posts/like') {
+      const postId=Number(d.post_id);
+      if (!postId || postId<1) return reply(400,{message:'Invalid post.'});
+      if (!(await q('SELECT id FROM dr_posts WHERE id=$1',[postId])).length) return reply(400,{message:'Post not found.'});
+      const existing=await q('SELECT id FROM dr_post_likes WHERE post_id=$1 AND author_id=$2',[postId,user.id]);
+      if (existing.length) {
+        await q('DELETE FROM dr_post_likes WHERE id=$1',[existing[0][0].id]);
+        return reply(200,{message:'Like removed.',liked:false});
+      }
+      await q('INSERT INTO dr_post_likes (post_id,author_id) VALUES ($1,$2)',[postId,user.id]);
+      return reply(200,{message:'Post liked.',liked:true});
+    }
+    if (route === 'posts/share') {
+      const postId=Number(d.post_id);
+      if (!postId || postId<1) return reply(400,{message:'Invalid post.'});
+      if (!(await q('SELECT id FROM dr_posts WHERE id=$1',[postId])).length) return reply(400,{message:'Post not found.'});
+      await q('INSERT INTO dr_post_shares (post_id,author_id) VALUES ($1,$2)',[postId,user.id]);
+      return reply(200,{message:'Post shared.'});
     }
     if (route === 'portfolio') {
       const bio=text(d.bio),skills=text(d.skills),link=text(d.link),avatar=text(d.avatar_url),projects=d.projects || [];
@@ -427,7 +497,7 @@ export default async function handler(req, res) {
       if (!categories.has(category) || !title || title.length>150 || !body || body.length>5000 || !linkOK(link) ||
           !safeImage(image) || !validDate || (category==='events' && !date))
         return reply(400,{message:'Please check the content details.'});
-      const eventDate=category==='events'?date:null, imageUrl=category==='events'?image:'';
+      const eventDate=category==='events'?date:null, imageUrl=image;
       if (d.id) await q('UPDATE dr_content SET category=$1,title=$2,body=$3,link=$4,published=$5,event_date=$6,image_url=$7,updated=NOW() WHERE id=$8',
         [category,title,body,link,published,eventDate,imageUrl,d.id]);
       else await q('INSERT INTO dr_content (category,title,body,link,published,event_date,image_url) VALUES ($1,$2,$3,$4,$5,$6,$7)',

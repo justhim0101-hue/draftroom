@@ -113,6 +113,24 @@ def configure(path):
         CREATE TABLE IF NOT EXISTS dr_rate_limits (
           bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, reset_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS dr_post_attachments (
+          id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('photo','video','link')),
+          url TEXT NOT NULL, alt_text TEXT NOT NULL DEFAULT '', created TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dr_post_comments (
+          id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,
+          author_id INTEGER NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS dr_post_likes (
+          id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,
+          author_id INTEGER NOT NULL, created TEXT NOT NULL,
+          UNIQUE(post_id, author_id)
+        );
+        CREATE TABLE IF NOT EXISTS dr_post_shares (
+          id INTEGER PRIMARY KEY, post_id INTEGER NOT NULL,
+          author_id INTEGER NOT NULL, created TEXT NOT NULL
+        );
         """)
         portfolio_columns = {row["name"] for row in c.execute("PRAGMA table_info(portfolios)")}
         if "avatar_url" not in portfolio_columns:
@@ -290,9 +308,8 @@ class PlatformMixin:
             if not user:
                 return self.json_reply(401, {"message": "Please log in first."})
             if path == "/api/member":
-                posts = [dict(r) for r in c.execute("""SELECT p.*,a.name AS author FROM posts p
-                  JOIN accounts a ON a.id=p.author_id WHERE p.status='published' ORDER BY p.id DESC""")]
-                return self.json_reply(200, {"posts": posts, "portfolios": self.portfolio_list(c),
+                return self.json_reply(200, {"posts": self.post_list(c, user["id"]),
+                                             "portfolios": self.portfolio_list(c),
                                              "mine": self.portfolio_list(c, account_id=user["id"])})
             if path == "/api/attendance":
                 if user["role"] not in ("admin", "attendance_manager"):
@@ -302,8 +319,7 @@ class PlatformMixin:
                 if user["role"] != "admin":
                     return self.json_reply(403, {"message": "Administrator access required."})
                 applications = [dict(r) for r in c.execute("SELECT * FROM signups ORDER BY id DESC")]
-                posts = [dict(r) for r in c.execute("""SELECT p.*,a.name AS author FROM posts p
-                  JOIN accounts a ON a.id=p.author_id ORDER BY p.id DESC""")]
+                posts = self.post_list(c, user["id"], all_posts=True)
                 content = [dict(r) for r in c.execute("SELECT * FROM content ORDER BY id DESC")]
                 mentors = [dict(r) for r in c.execute("SELECT * FROM mentors ORDER BY name")]
                 accounts = [dict(r) for r in c.execute("SELECT id,name,email,role FROM accounts WHERE role IN ('member','attendance_manager') ORDER BY name")]
@@ -329,6 +345,29 @@ class PlatformMixin:
     def attendance_data(self, c):
         sessions = [dict(r) for r in c.execute("SELECT s.*,c.title AS event_title FROM event_sessions s LEFT JOIN content c ON c.id=s.event_id ORDER BY s.starts_at DESC")]
         return {"sessions": sessions, "attendance": self.attendance_rows(c)}
+
+    @staticmethod
+    def post_list(c, uid, all_posts=False):
+        posts = [dict(r) for r in c.execute("""SELECT p.*,a.name AS author,
+          (SELECT COUNT(*) FROM dr_post_comments WHERE post_id=p.id) AS comment_count,
+          (SELECT COUNT(*) FROM dr_post_likes WHERE post_id=p.id) AS like_count,
+          (SELECT COUNT(*) FROM dr_post_shares WHERE post_id=p.id) AS share_count,
+          (SELECT COUNT(*) FROM dr_post_likes WHERE post_id=p.id AND author_id=?) AS user_liked
+          FROM posts p JOIN accounts a ON a.id=p.author_id
+          """ + ("" if all_posts else "WHERE p.status='published' ") + "ORDER BY p.id DESC", (uid,))]
+        attachments = {}
+        for row in c.execute("SELECT post_id,type,url,alt_text FROM dr_post_attachments ORDER BY id"):
+            attachments.setdefault(row[0], []).append({"type": row[1], "url": row[2], "alt_text": row[3]})
+        comments = {}
+        for row in c.execute("""SELECT cm.post_id,cm.author_id,cm.body,cm.created,a.name AS author_name
+          FROM dr_post_comments cm JOIN accounts a ON a.id=cm.author_id ORDER BY cm.id"""):
+            comments.setdefault(row[0], []).append({"author_id": row[1], "author_name": row[4],
+                                                    "body": row[2], "created": row[3]})
+        for p in posts:
+            p["attachments"] = attachments.get(p["id"], [])
+            p["comments"] = comments.get(p["id"], [])
+            p["user_liked"] = bool(p["user_liked"])
+        return posts
 
     @staticmethod
     def portfolio_list(c, public=False, account_id=None):
@@ -553,6 +592,48 @@ class PlatformMixin:
                 return self.review_application(c, data)
             if path == "/api/posts":
                 return self.save_post(c, data, user)
+            if path == "/api/posts/comment":
+                try:
+                    post_id = int(data.get("post_id", 0))
+                except (TypeError, ValueError):
+                    post_id = 0
+                body = str(data.get("body", "")).strip()
+                if post_id < 1 or not body or len(body) > 1000:
+                    return self.json_reply(400, {"message": "Enter a valid comment."})
+                if not c.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
+                    return self.json_reply(400, {"message": "Post not found."})
+                c.execute("INSERT INTO dr_post_comments (post_id,author_id,body,created) VALUES (?,?,?,?)",
+                          (post_id, user["id"], body, now().isoformat()))
+                return self.json_reply(200, {"message": "Comment added."})
+            if path == "/api/posts/like":
+                try:
+                    post_id = int(data.get("post_id", 0))
+                except (TypeError, ValueError):
+                    post_id = 0
+                if post_id < 1:
+                    return self.json_reply(400, {"message": "Invalid post."})
+                if not c.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
+                    return self.json_reply(400, {"message": "Post not found."})
+                existing = c.execute("SELECT id FROM dr_post_likes WHERE post_id=? AND author_id=?",
+                                     (post_id, user["id"])).fetchone()
+                if existing:
+                    c.execute("DELETE FROM dr_post_likes WHERE id=?", (existing["id"],))
+                    return self.json_reply(200, {"message": "Like removed.", "liked": False})
+                c.execute("INSERT INTO dr_post_likes (post_id,author_id,created) VALUES (?,?,?)",
+                          (post_id, user["id"], now().isoformat()))
+                return self.json_reply(200, {"message": "Post liked.", "liked": True})
+            if path == "/api/posts/share":
+                try:
+                    post_id = int(data.get("post_id", 0))
+                except (TypeError, ValueError):
+                    post_id = 0
+                if post_id < 1:
+                    return self.json_reply(400, {"message": "Invalid post."})
+                if not c.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
+                    return self.json_reply(400, {"message": "Post not found."})
+                c.execute("INSERT INTO dr_post_shares (post_id,author_id,created) VALUES (?,?,?)",
+                          (post_id, user["id"], now().isoformat()))
+                return self.json_reply(200, {"message": "Post shared."})
             if path == "/api/admin/post":
                 status = data.get("status")
                 if status not in ("published", "rejected", "hidden"):
@@ -664,8 +745,28 @@ class PlatformMixin:
         if kind == "discussion" and re.search(r"https?://|\b(upcoming|sponsor\w*|advertis\w*|register now|tickets?)\b", title + " " + body, re.I):
             kind = "promotion"
         status = "published" if kind == "discussion" or user["role"] == "admin" else "pending"
-        c.execute("INSERT INTO posts (author_id,kind,title,body,status,created) VALUES (?,?,?,?,?,?)",
+        cur = c.execute("INSERT INTO posts (author_id,kind,title,body,status,created) VALUES (?,?,?,?,?,?)",
                   (user["id"], kind, title, body, status, now().isoformat()))
+        post_id = cur.lastrowid
+        attachments = d.get("attachments") or []
+        if isinstance(attachments, str):
+            try:
+                attachments = json.loads(attachments)
+            except ValueError:
+                attachments = []
+        if isinstance(attachments, list) and len(attachments) <= 8:
+            for att in attachments:
+                if not isinstance(att, dict):
+                    continue
+                att_type = str(att.get("type", "")).strip()
+                att_url = str(att.get("url", "")).strip()
+                att_alt = str(att.get("alt_text", ""))[:200].strip()
+                photo_ok = (att_type == "photo" and att_url.startswith("data:image/jpeg;base64,")
+                            and len(att_url) <= 520000 and re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+=*", att_url))
+                link_ok = att_type in ("video", "link") and safe_link(att_url)
+                if (photo_ok or link_ok) and att_url:
+                    c.execute("INSERT INTO dr_post_attachments (post_id,type,url,alt_text,created) VALUES (?,?,?,?,?)",
+                              (post_id, att_type, att_url, att_alt, now().isoformat()))
         return self.json_reply(200, {"message": "Post published." if status == "published" else "Submitted for admin review."})
 
     def save_portfolio(self, c, d, user):
@@ -699,13 +800,13 @@ class PlatformMixin:
                 valid_date = datetime.fromisoformat(event_date).date().isoformat() == event_date
             except ValueError:
                 valid_date = False
+        image_ok = (len(image) <= 520000 and (not image or (image.startswith("/assets/") and ".." not in image)
+                    or re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+=*", image)))
         if (category not in CONTENT_TYPES or not 1 <= len(title) <= 150 or not 1 <= len(body) <= 5000
-            or not safe_link(link) or (category == "events" and (not valid_date or
-               len(image) > 520000 or (image and not ((image.startswith("/assets/") and ".." not in image)
-                   or re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+=*", image)))))):
+            or not safe_link(link) or not image_ok or (category == "events" and not valid_date)):
             return self.json_reply(400, {"message": "Please check the content details."})
         published = 1 if d.get("published") is True else 0
-        event_date, image = (event_date, image) if category == "events" else (None, "")
+        event_date = event_date if category == "events" else ""
         values = (category, title, body, link, published, event_date, image, now().isoformat())
         if d.get("id"):
             c.execute("UPDATE content SET category=?,title=?,body=?,link=?,published=?,event_date=?,image_url=?,updated=? WHERE id=?",

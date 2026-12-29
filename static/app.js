@@ -7,6 +7,7 @@ let memberData = {}, adminData = {}, attendanceData = {}, memberTab = 'community
 let inviteToken = '', unsubscribeToken = '', resetToken = '', editContent = null, editSession = null, flashMessage = '';
 let joinStep = 0, joinReceipt = '', lastView = '';
 let aboutDeckLayout = null;
+let postAttachments = [];
 
 function setupAboutDeck() {
   const deck = $('[data-about-deck]');
@@ -171,8 +172,68 @@ function portfolioCard(p) {
       '</p>' + link(x.url, 'View project') + '</div>').join('') + link(p.link, 'Portfolio link') + '</article>';
 }
 function contentCard(c) {
-  return '<article class="tile"><div class="tag">' + esc(c.category) + '</div><h3>' + esc(c.title) +
+  const image = c.image_url ? '<img class="content-image" src="' + esc(c.image_url) + '" alt="' + esc(c.title) + '" loading="lazy">' : '';
+  return '<article class="tile">' + image + '<div class="tag">' + esc(c.category) + '</div><h3>' + esc(c.title) +
     '</h3><p>' + esc(c.body) + '</p>' + link(c.link, 'Learn more') + '</article>';
+}
+function renderPostAttachment(att) {
+  if (att.type === 'photo') {
+    return '<div class="post-attachment photo"><img src="' + esc(att.url) + '" alt="' + esc(att.alt_text || 'Photo') + '" loading="lazy"></div>';
+  }
+  if (att.type === 'video') {
+    return '<div class="post-attachment video"><a href="' + esc(att.url) + '" target="_blank" rel="noopener noreferrer">' +
+      '<span class="attach-icon">▶</span><span>Watch video</span><span class="attach-url">' + esc(att.url) + '</span></a></div>';
+  }
+  return '<div class="post-attachment link"><a href="' + esc(att.url) + '" target="_blank" rel="noopener noreferrer">' +
+    '<span class="attach-icon">🔗</span><span>' + esc(att.alt_text || 'Link') + '</span><span class="attach-url">' + esc(att.url) + '</span></a></div>';
+}
+function renderPostComment(c) {
+  return '<div class="post-comment"><div class="comment-meta"><span class="comment-author">' + esc(c.author_name || 'Member') + '</span>' +
+    '<span class="comment-time">' + esc(c.created.slice(0,16).replace('T',' ')) + '</span></div>' +
+    '<p class="comment-body">' + esc(c.body) + '</p></div>';
+}
+function renderPost(p) {
+  const isLiked = p.user_liked ? ' liked' : '';
+  const attachments = (p.attachments || []).map(renderPostAttachment).join('');
+  const comments = (p.comments || []).map(renderPostComment).join('');
+  return '<article class="post-tile tile" data-post-id="' + p.id + '">' +
+    '<div class="tag">' + esc(p.kind) + ' · ' + esc(p.author) + '</div>' +
+    '<h3>' + esc(p.title) + '</h3>' +
+    '<p>' + esc(p.body) + '</p>' +
+    attachments +
+    '<div class="post-actions">' +
+    '<button type="button" data-action="toggle-like" data-id="' + p.id + '" class="like-btn' + isLiked + '">' +
+    '<span>♥</span> <span class="like-count">' + (p.like_count || 0) + '</span></button>' +
+    '<button type="button" data-action="add-comment" data-id="' + p.id + '">' +
+    '<span>💬</span> <span class="comment-count">' + (p.comment_count || 0) + '</span></button>' +
+    '<button type="button" data-action="share-post" data-id="' + p.id + '">' +
+    '<span>↗</span> <span class="share-count">' + (p.share_count || 0) + '</span></button>' +
+    '</div>' +
+    '<div class="post-comments-list" id="comments-' + p.id + '">' + comments + '</div>' +
+    '<div class="comment-input-box" id="comment-input-' + p.id + '" hidden>' +
+    '<textarea name="comment-body" maxlength="1000" rows="2" placeholder="Write a comment..."></textarea>' +
+    '<button type="button" data-action="submit-comment" data-id="' + p.id + '">Post</button>' +
+    '<button type="button" data-action="cancel-comment" data-id="' + p.id + '" class="secondary">Cancel</button>' +
+    '</div>' +
+    '</article>';
+}
+const MAX_ATTACHMENT_BYTES = 650000;
+function attachmentPayloadOK(atts) {
+  return JSON.stringify(atts).length <= MAX_ATTACHMENT_BYTES;
+}
+function renderAttachmentChips() {
+  const container = $('#post-attachments');
+  if (!container) return;
+  container.innerHTML = postAttachments.map((att, i) => {
+    if (att.type === 'photo') {
+      return '<span class="attach-chip attach-photo"><img src="' + esc(att.url) + '" alt="Attached photo preview">' +
+        'Photo <button type="button" data-action="remove-attach" data-index="' + i + '" class="secondary" aria-label="Remove photo">✕</button></span>';
+    }
+    const icon = att.type === 'video' ? '▶' : '🔗';
+    const label = att.type === 'video' ? 'Video' : 'Link';
+    return '<span class="attach-chip">' + icon + ' ' + esc(label) +
+      '<button type="button" data-action="remove-attach" data-index="' + i + '" class="secondary">✕</button></span>';
+  }).join('');
 }
 function eventCard(c) {
   const date = c.event_date instanceof Date ? c.event_date.toISOString().slice(0,10) : String(c.event_date || '').slice(0,10);
@@ -251,7 +312,8 @@ async function route() {
   unsubscribeToken = hash.startsWith('unsubscribe=') ? hash.slice(12) : '';
   resetToken = hash.startsWith('reset=') ? hash.slice(6) : '';
   const section = ['about','past-events'].includes(hash) ? hash : '';
-  let view = inviteToken ? 'invite' : unsubscribeToken ? 'unsubscribe' : section ? 'home' : hash;
+  const sharedPostId = hash.startsWith('post=') ? Number(hash.slice(5)) : 0;
+  let view = inviteToken ? 'invite' : unsubscribeToken ? 'unsubscribe' : section ? 'home' : sharedPostId ? 'member' : hash;
   if (resetToken) view = 'reset-password';
   if (!['home','join','join-done','login','invite','member','admin','attendance','newsletter','unsubscribe','forgot-password','reset-password'].includes(view)) view = 'home';
   if (view === 'reset-password' && !resetToken) { location.hash = 'forgot-password'; return; }
@@ -273,7 +335,14 @@ async function route() {
   });
   if (section) document.getElementById(section)?.scrollIntoView();
   else window.scrollTo(0, 0);
-  if (view === 'member') await loadMember();
+  if (view === 'member') {
+    if (sharedPostId) memberTab = 'community';
+    await loadMember();
+    if (sharedPostId) {
+      const el = document.querySelector('.post-tile[data-post-id="' + sharedPostId + '"]');
+      if (el) { el.scrollIntoView({behavior:'smooth',block:'center'}); el.classList.add('post-highlight'); }
+    }
+  }
   if (view === 'admin') await loadAdmin();
   if (view === 'attendance') await loadAttendance();
 }
@@ -293,10 +362,19 @@ function renderMember() {
       '<label>Post type<select name="kind"><option value="discussion">Normal discussion · publishes immediately</option>' +
       '<option value="announcement">Announcement · admin review</option><option value="promotion">Advertisement or upcoming programme · admin review</option></select></label>' +
       '<p>Posts containing links or common promotional terms are also sent for review.</p>' +
-      '<label>Title<input name="title" maxlength="150" required></label><label>Post<textarea name="body" maxlength="5000" rows="4" required></textarea></label>' +
-      '<button>Publish or submit for review</button></form></div><div class="tiles">' +
-      (memberData.posts.map(p => '<article class="tile"><div class="tag">' + esc(p.kind) + ' · ' + esc(p.author) +
-        '</div><h3>' + esc(p.title) + '</h3><p>' + esc(p.body) + '</p></article>').join('') || empty('No community posts yet.')) + '</div>';
+      '<label>Title<input name="title" maxlength="150" required></label>' +
+      '<label>Post<textarea name="body" maxlength="5000" rows="4" required></textarea></label>' +
+      '<label>Showcase your work — add photos, videos, or links</label>' +
+      '<div class="attachments-chip" id="post-attachments"></div>' +
+      '<label>Photos / images <span class="optional">(optional, JPG, PNG, or WebP up to 10 MB each)</span>' +
+      '<input name="photo_file" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>' +
+      '<label>Video link<input name="video_url" type="url" placeholder="https://youtube.com/watch?v=..."></label>' +
+      '<div class="attachment-picker"><button type="button" data-action="add-video">▶ Add video link</button></div>' +
+      '<label>Web link<input name="web_url" type="url" placeholder="https://your-portfolio.com"></label>' +
+      '<div class="attachment-picker"><button type="button" data-action="add-link">🔗 Add web link</button></div>' +
+      '<button>Publish or submit for review</button>' +
+      '</form></div><div class="tiles" id="community-posts">' +
+      (memberData.posts.map(renderPost).join('') || empty('No community posts yet.')) + '</div>';
   } else if (memberTab === 'portfolios') {
     panel.innerHTML = '<h3>Creative directory</h3><p>Portfolios shared with members appear here.</p><div class="tiles">' +
       (memberData.portfolios.map(portfolioCard).join('') || empty('No member portfolios yet.')) + '</div>';
@@ -368,7 +446,8 @@ function renderAdmin() {
   } else if (adminTab === 'moderation') {
     panel.innerHTML = '<h3>Post moderation</h3><div class="stack">' + (adminData.posts.map(p =>
       '<article class="tile"><div class="tag">' + esc(p.status + ' · ' + p.kind + ' · ' + p.author) +
-      '</div><h3>' + esc(p.title) + '</h3><p>' + esc(p.body) + '</p><div class="actions">' +
+      '</div><h3>' + esc(p.title) + '</h3><p>' + esc(p.body) + '</p>' +
+      (p.attachments || []).map(renderPostAttachment).join('') + '<div class="actions">' +
       (p.status === 'pending' ? '<button data-action="publish-post" data-id="' + p.id +
         '">Approve</button><button class="secondary" data-action="reject-post" data-id="' + p.id + '">Reject</button>' : '') +
       (p.status === 'published' ? '<button class="secondary" data-action="hide-post" data-id="' + p.id + '">Hide post</button>' : '') +
@@ -387,15 +466,20 @@ function renderAdmin() {
         '>' + x + '</option>').join('') + '</select></label><label>Title<input name="title" maxlength="150" required value="' +
       esc(c.title) + '"></label><label>Body<textarea name="body" maxlength="5000" rows="4" required>' + esc(c.body) +
       '</textarea></label><label>Link (optional)<input name="link" type="url" value="' + esc(c.link) +
-      '"></label><div class="event-fields" data-event-fields' + (c.category === 'events' ? '' : ' hidden') +
+      '"></label><input type="hidden" name="image_url" value="' + esc(c.image_url) +
+      '"><label>Image <span class="optional">(optional, JPG, PNG, or WebP up to 10 MB — appears on the card)</span><input name="event_image_file" type="file" accept="image/jpeg,image/png,image/webp"></label>' +
+      '<div class="image-preview-wrap"' + (c.image_url ? '' : ' hidden') + '>' +
+      (c.image_url ? '<img class="event-image-preview" data-event-image-preview src="' + esc(c.image_url) +
+        '" alt="Current image preview" width="160" height="200">' : '') +
+      '<button type="button" class="secondary" data-action="remove-content-image">Remove image</button></div>' +
+      '<div class="event-fields" data-event-fields' + (c.category === 'events' ? '' : ' hidden') +
       '><label>Event date<input name="event_date" type="date" value="' + esc(c.event_date) + '"' + (c.category === 'events' ? ' required' : '') +
-      '></label><input type="hidden" name="image_url" value="' + esc(c.image_url) + '"><label>Event poster <span class="optional">(optional, JPG, PNG, or WebP up to 10 MB)</span><input name="event_image_file" type="file" accept="image/jpeg,image/png,image/webp"></label>' +
-      (c.image_url ? '<img class="event-image-preview" data-event-image-preview src="' + esc(c.image_url) + '" alt="Current event poster preview" width="160" height="200">' : '') +
-      '</div><label class="consent"><input type="checkbox" name="published"' + (c.published ? ' checked' : '') +
+      '></label></div><label class="consent"><input type="checkbox" name="published"' + (c.published ? ' checked' : '') +
       '><span>Publish on the public homepage</span></label><button>Save content</button>' +
       (c.id ? '<button type="button" class="secondary" data-action="cancel-edit">Cancel edit</button>' : '') + '</form></div>' +
-      '<div class="tiles">' + (adminData.content.map(x => '<article class="tile"><div class="tag">' +
-      esc(x.category + (x.published ? ' · Published' : ' · Draft')) + '</div><h3>' + esc(x.title) +
+      '<div class="tiles">' + (adminData.content.map(x => '<article class="tile">' +
+      (x.image_url ? '<img class="content-image" src="' + esc(x.image_url) + '" alt="' + esc(x.title) + '" loading="lazy">' : '') +
+      '<div class="tag">' + esc(x.category + (x.published ? ' · Published' : ' · Draft')) + '</div><h3>' + esc(x.title) +
       '</h3><p>' + esc(x.body) + '</p>' + (x.event_date ? '<p><strong>Event date</strong> ' + esc(x.event_date) + '</p>' : '') +
       '<div class="actions"><button class="secondary" data-action="edit-content" data-id="' + x.id +
       '">Edit</button><button class="danger-button" data-action="delete-content" data-id="' + x.id +
@@ -466,7 +550,10 @@ document.addEventListener('submit', async e => {
         break;
       }
       case 'login':
-        result = await api('login', data); await refresh(); location.hash = state.user.role === 'admin' ? 'admin' : 'member'; break;
+        result = await api('login', data); await refresh();
+        if (!location.hash.startsWith('#post=')) location.hash = state.user.role === 'admin' ? 'admin' : 'member';
+        else await route();
+        break;
       case 'password-reset-request':
         result = await api('password-reset/request', data); form.reset(); break;
       case 'password-reset':
@@ -477,8 +564,19 @@ document.addEventListener('submit', async e => {
         if (data.password !== data.confirm) throw new Error('Passwords do not match.');
         result = await api('invite/accept', {token:inviteToken,password:data.password});
         await refresh(); location.hash = 'member'; break;
-      case 'post':
-        result = await api('posts', data); await loadMember(); break;
+      case 'post': {
+        const atts = [...postAttachments];
+        for (const file of [...(form.elements.photo_file?.files || [])]) {
+          atts.push({type:'photo',url:await compressImage(file,1200,360000,false),alt_text:''});
+        }
+        if (atts.length > 8 || !attachmentPayloadOK(atts)) throw new Error('Attachments exceed the limit for a post.');
+        data.attachments = JSON.stringify(atts);
+        delete data.photo_file;
+        result = await api('posts', data);
+        postAttachments = [];
+        renderAttachmentChips();
+        await loadMember(); break;
+      }
       case 'portfolio':
         data.avatar_url = await compressImage(form.elements.avatar_file.files[0],512,300000,true) || data.avatar_url || '';
         delete data.avatar_file;
@@ -490,9 +588,9 @@ document.addEventListener('submit', async e => {
         result = await api('portfolio', data); await loadMember(); break;
       case 'content':
         data.published = data.published === 'on'; if (editContent) data.id = editContent.id;
-        data.image_url = await compressImage(form.elements.event_image_file.files[0],1280,360000,false) || data.image_url || '';
+        data.image_url = await compressImage(form.elements.event_image_file?.files?.[0],1280,360000,false) || data.image_url || '';
         delete data.event_image_file;
-        if (data.category !== 'events') { data.event_date = ''; data.image_url = ''; }
+        if (data.category !== 'events') data.event_date = '';
         result = await api('admin/content', data); editContent = null; await loadAdmin(); await refresh(); break;
       case 'mentor':
         result = await api('admin/mentor', data); await loadAdmin(); break;
@@ -541,13 +639,42 @@ document.addEventListener('change', e => {
       e.target.value = ''; notice('Choose a JPG, PNG, or WebP image smaller than 10 MB.', true); return;
     }
     const isAvatar = e.target.name === 'avatar_file';
-    const preview = e.target.form.querySelector(isAvatar ? '[data-avatar-preview], [data-avatar-placeholder]' : '[data-event-image-preview]');
-    if (preview) {
-      const image = document.createElement('img'); image.className = isAvatar ? 'profile-photo-preview' : 'event-image-preview';
-      image.dataset[isAvatar ? 'avatarPreview' : 'eventImagePreview'] = '';
-      image.alt = isAvatar ? 'Selected profile photo preview' : 'Selected event poster preview';
-      image.width = isAvatar ? 96 : 160; image.height = isAvatar ? 96 : 200; image.src = URL.createObjectURL(file); preview.replaceWith(image);
+    if (isAvatar) {
+      const preview = e.target.form.querySelector('[data-avatar-preview], [data-avatar-placeholder]');
+      if (preview) {
+        const image = document.createElement('img'); image.className = 'profile-photo-preview';
+        image.dataset.avatarPreview = ''; image.alt = 'Selected profile photo preview';
+        image.width = 96; image.height = 96; image.src = URL.createObjectURL(file); preview.replaceWith(image);
+      }
+    } else {
+      const wrap = e.target.form.querySelector('.image-preview-wrap');
+      if (wrap) {
+        let image = wrap.querySelector('[data-event-image-preview]');
+        if (!image) {
+          image = document.createElement('img'); image.className = 'event-image-preview'; image.dataset.eventImagePreview = '';
+          wrap.prepend(image);
+        }
+        image.alt = 'Selected image preview'; image.width = 160; image.height = 200; image.src = URL.createObjectURL(file);
+        wrap.hidden = false;
+      }
     }
+  }
+  if (e.target.name === 'photo_file' && e.target.files.length) {
+    const files = [...e.target.files];
+    e.target.value = '';
+    (async () => {
+      for (const file of files) {
+        if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+          notice('Choose a JPG, PNG, or WebP image smaller than 10 MB.', true); continue;
+        }
+        if (postAttachments.length >= 8) { notice('You can add up to 8 attachments per post.', true); break; }
+        const dataUrl = await compressImage(file, 1200, 360000, false);
+        const next = [...postAttachments, {type:'photo',url:dataUrl,alt_text:''}];
+        if (!attachmentPayloadOK(next)) { notice('Attachments exceed the size limit for a post. Try fewer or smaller photos.', true); break; }
+        postAttachments = next;
+        renderAttachmentChips();
+      }
+    })().catch(err => notice(err.message, true));
   }
 });
 document.addEventListener('keydown', e => {
@@ -604,6 +731,72 @@ document.addEventListener('click', async e => {
     if (action === 'approve' || action === 'reject') result = await api('admin/application', {id,status:action === 'approve' ? 'approved' : 'rejected'});
     if (['publish-post','reject-post','hide-post'].includes(action)) result = await api('admin/post', {id,status:action === 'publish-post' ? 'published' : action === 'reject-post' ? 'rejected' : 'hidden'});
     if (action === 'recommend') result = await api('admin/portfolio', {account_id:id,recommended:b.dataset.value === '1'});
+    if (action === 'remove-content-image') {
+      const form = b.closest('form[data-form="content"]');
+      if (form) {
+        form.elements.image_url.value = '';
+        if (form.elements.event_image_file) form.elements.event_image_file.value = '';
+        const wrap = form.querySelector('.image-preview-wrap');
+        if (wrap) {
+          const img = wrap.querySelector('[data-event-image-preview]');
+          if (img) img.remove();
+          wrap.hidden = true;
+        }
+      }
+      return;
+    }
+    if (action === 'add-photo') { document.querySelector('form[data-form="post"] input[name="photo_file"]')?.click(); return; }
+    if (action === 'remove-attach') { postAttachments.splice(Number(b.dataset.index), 1); renderAttachmentChips(); return; }
+    if (action === 'add-video' || action === 'add-link') {
+      const input = document.querySelector('form[data-form="post"] input[name="' + (action === 'add-video' ? 'video_url' : 'web_url') + '"]');
+      const url = (input?.value || '').trim();
+      if (!/^https?:\/\/\S+$/i.test(url) || url.length > 2048) { notice('Enter a valid http(s) link.', true); return; }
+      if (postAttachments.length >= 8) { notice('You can add up to 8 attachments per post.', true); return; }
+      const next = [...postAttachments, {type:action === 'add-video' ? 'video' : 'link',url,alt_text:''}];
+      if (!attachmentPayloadOK(next)) { notice('Attachments exceed the size limit for a post.', true); return; }
+      postAttachments = next;
+      input.value = '';
+      renderAttachmentChips(); return;
+    }
+    if (action === 'toggle-like') {
+      const el = b.closest('.post-tile'); const postId = Number(el?.dataset.postId || id);
+      result = await api('posts/like', {post_id: postId});
+      if (result && result.liked !== undefined) {
+        const likeBtn = el.querySelector('.like-btn'); likeBtn.classList.toggle('liked', result.liked);
+        const likeCount = likeBtn.querySelector('.like-count');
+        likeCount.textContent = String(Number(likeCount.textContent || 0) + (result.liked ? 1 : -1));
+      }
+      return;
+    }
+    if (action === 'add-comment') {
+      const box = document.getElementById('comment-input-' + id);
+      if (box) { box.hidden = !box.hidden; if (!box.hidden) box.querySelector('textarea').focus(); }
+      return;
+    }
+    if (action === 'submit-comment') {
+      const box = document.getElementById('comment-input-' + id);
+      const textarea = box?.querySelector('textarea'); const body = textarea?.value?.trim();
+      if (!body) return;
+      result = await api('posts/comment', {post_id: id, body});
+      if (result) { textarea.value = ''; box.hidden = true; await loadMember(); }
+      return;
+    }
+    if (action === 'cancel-comment') {
+      const box = document.getElementById('comment-input-' + id);
+      if (box) { box.querySelector('textarea').value = ''; box.hidden = true; }
+      return;
+    }
+    if (action === 'share-post') {
+      result = await api('posts/share', {post_id: id});
+      if (result) {
+        const shareCount = b.querySelector('.share-count');
+        shareCount.textContent = String(Number(shareCount.textContent || 0) + 1);
+        const url = location.origin + location.pathname + '#post=' + id;
+        try { await navigator.clipboard.writeText(url); notice('Link copied to clipboard.'); }
+        catch { prompt('Copy this link:', url); }
+      }
+      return;
+    }
     if (result) {
       if (state.user?.role === 'admin') await loadAdmin();
       else if (state.user?.role === 'attendance_manager') await loadAttendance();
